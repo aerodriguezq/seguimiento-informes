@@ -352,13 +352,13 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
           {navOpen && (
             <div
               role="listbox"
-              className="absolute left-4 right-4 top-full z-30 mt-1.5 max-h-[70vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg sm:left-auto sm:right-auto sm:w-96"
+              className="absolute left-4 right-4 top-full z-30 mt-1.5 max-h-[70vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-lg sm:left-auto sm:right-auto sm:w-[560px]"
             >
               <button
                 type="button"
                 onClick={() => { goToOverview(); setNavOpen(false); }}
                 className={[
-                  'mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold transition-colors',
+                  'mb-2 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold transition-colors',
                   !activeItem ? 'bg-slate-100 text-slate-900' : 'text-slate-700 hover:bg-slate-50',
                 ].join(' ')}
               >
@@ -366,32 +366,34 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
                 Todas las secciones
               </button>
 
-              {visibleModules.map((mod) => (
-                <div key={mod.id} className="mt-2 first:mt-0">
-                  <p className={`px-3 pb-1 text-[11px] font-bold uppercase tracking-wider ${mod.tokens.headingText}`}>{mod.name}</p>
-                  {mod.items.map((item) => {
-                    const Icon = item.icon;
-                    const isActive = activeItem?.id === item.id && activeItem.moduleId === item.moduleId;
-                    return (
-                      <button
-                        key={`${item.moduleId}-${item.id}`}
-                        type="button"
-                        onClick={() => { selectItem(item); setNavOpen(false); }}
-                        className={[
-                          'flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors',
-                          isActive ? mod.tokens.navActiveBg : 'hover:bg-slate-50',
-                        ].join(' ')}
-                      >
-                        <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${isActive ? mod.tokens.navIconActive : 'text-slate-500'}`} />
-                        <span className="min-w-0">
-                          <span className={`block text-sm font-medium ${isActive ? mod.tokens.navActiveText : 'text-slate-800'}`}>{item.title}</span>
-                          <span className="block text-xs text-slate-500">{item.description}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              ))}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {visibleModules.map((mod) => (
+                  <div key={mod.id} className="sm:border-l sm:border-slate-100 sm:pl-3 sm:first:border-l-0 sm:first:pl-0">
+                    <p className={`px-3 pb-1 text-[11px] font-bold uppercase tracking-wider ${mod.tokens.headingText}`}>{mod.name}</p>
+                    {mod.items.map((item) => {
+                      const Icon = item.icon;
+                      const isActive = activeItem?.id === item.id && activeItem.moduleId === item.moduleId;
+                      return (
+                        <button
+                          key={`${item.moduleId}-${item.id}`}
+                          type="button"
+                          onClick={() => { selectItem(item); setNavOpen(false); }}
+                          className={[
+                            'flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors',
+                            isActive ? mod.tokens.navActiveBg : 'hover:bg-slate-50',
+                          ].join(' ')}
+                        >
+                          <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${isActive ? mod.tokens.navIconActive : 'text-slate-500'}`} />
+                          <span className="min-w-0">
+                            <span className={`block text-sm font-medium ${isActive ? mod.tokens.navActiveText : 'text-slate-800'}`}>{item.title}</span>
+                            <span className="block text-xs text-slate-500">{item.description}</span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
             </div>
           )}
         </div>
