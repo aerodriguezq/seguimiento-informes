@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   ChevronRight,
+  ExternalLink,
   FolderTree,
   MapPin,
   Settings2,
@@ -130,13 +131,51 @@ function getModuleOf(item: ConfigItem): ConfigModule {
   return CONFIG_MODULES.find((m) => m.id === item.moduleId)!;
 }
 
-// Directo a GeoCampo, NO a nuestro endpoint SSO -- si GeoCampo ya guardó
-// sesión en el iframe (sessionStorage), la reusa sin pasar por nosotros; si
-// no, es GeoCampo quien navega el iframe a nuestro sso-geocampo con este
-// mismo URL como "return" (conserva espacio/embed/ir) y vuelve ya con el
-// pase.
-function geoCampoEmbedUrl(section: GeoCampoSectionKey): string {
+function geoCampoReturnUrl(section: GeoCampoSectionKey): string {
   return `https://geocampo-egdn.vercel.app/panel/?espacio=config&embed=1&ir=${section}`;
+}
+
+// Enlace de escape SIEMPRE visible junto al iframe -- navegación normal de
+// nivel superior (no anidada), así que si por lo que sea el embebido no
+// calza, abrir esto en pestaña nueva nunca falla.
+function geoCampoDirectUrl(section: GeoCampoSectionKey): string {
+  return `/api/auth/google/sso-geocampo?return=${encodeURIComponent(geoCampoReturnUrl(section))}`;
+}
+
+type GeoCampoFrameState =
+  | { status: 'loading' }
+  | { status: 'ready'; src: string }
+  | { status: 'error'; message: string };
+
+// Ilustración propia (sin depender de ningún servicio externo de imágenes)
+// para los estados de conexión con GeoCampo -- dos nodos (Seguimiento en
+// violeta, GeoCampo en verde) con un enlace animado mientras carga, o
+// cortado y con una marca de alerta si falló.
+function GeoCampoLinkIllustration({ broken }: { broken?: boolean }) {
+  return (
+    <svg width="168" height="96" viewBox="0 0 168 96" fill="none" aria-hidden="true" className="mx-auto">
+      <rect x="4" y="28" width="56" height="40" rx="10" className="fill-violet-100 stroke-violet-300" strokeWidth="1.5" />
+      <circle cx="32" cy="48" r="7" className="fill-violet-500" />
+      <rect x="108" y="28" width="56" height="40" rx="10" className={broken ? 'fill-rose-50 stroke-rose-200' : 'fill-emerald-100 stroke-emerald-300'} strokeWidth="1.5" />
+      <circle cx="136" cy="48" r="7" className={broken ? 'fill-rose-400' : 'fill-emerald-500'} />
+      <line
+        x1="60"
+        y1="48"
+        x2="108"
+        y2="48"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+        className={broken ? 'stroke-rose-300' : 'stroke-emerald-400 animate-pulse'}
+        strokeDasharray={broken ? '5 5' : undefined}
+      />
+      {broken && (
+        <g transform="translate(76 12)">
+          <circle cx="8" cy="8" r="9" className="fill-rose-500" />
+          <text x="8" y="12.5" textAnchor="middle" fontSize="12" fontWeight="700" fill="white">!</text>
+        </g>
+      )}
+    </svg>
+  );
 }
 
 interface ConfigSpaceProps {
@@ -212,6 +251,31 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
     if (!el) return;
     el.scrollBy({ left: direction === 'left' ? -240 : 240, behavior: 'smooth' });
   };
+
+  // Pide el JWT con un fetch normal de ESTA página (no desde dentro del
+  // iframe) -- acá la cookie app_session siempre viaja porque es una
+  // petición de nivel superior al mismo sitio, a diferencia de cuando el
+  // iframe intentaba resolverlo él mismo. El JWT ya viene listo en el src
+  // del iframe desde el primer render, sin ningún salto a Google adentro.
+  const [frameState, setFrameState] = useState<GeoCampoFrameState | null>(null);
+  const loadGeoCampoFrame = useCallback((section: GeoCampoSectionKey) => {
+    setFrameState({ status: 'loading' });
+    const returnUrl = geoCampoReturnUrl(section);
+    fetch(`/api/auth/google/sso-geocampo?format=json&return=${encodeURIComponent(returnUrl)}`)
+      .then(async (res) => {
+        const payload = await res.json().catch(() => null);
+        if (!res.ok || !payload?.data?.jwt) {
+          setFrameState({ status: 'error', message: payload?.errors?.[0] || 'No fue posible conectar con GeoCampo.' });
+          return;
+        }
+        setFrameState({ status: 'ready', src: `${returnUrl}#sso=${payload.data.jwt}` });
+      })
+      .catch(() => setFrameState({ status: 'error', message: 'No fue posible conectar con GeoCampo.' }));
+  }, []);
+  useEffect(() => {
+    if (geoCampoSection) loadGeoCampoFrame(geoCampoSection);
+    else setFrameState(null);
+  }, [geoCampoSection, loadGeoCampoFrame]);
 
   return (
     <div className="min-h-screen text-slate-900" style={{ background: '#F8F9FB' }}>
@@ -365,13 +429,62 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
 
               <div className="mt-6">
                 {activeItem.moduleId === 'geocampo' ? (
-                  <iframe
-                    key={activeItem.id}
-                    src={geoCampoEmbedUrl(activeItem.id as GeoCampoSectionKey)}
-                    title={`GeoCampo · ${activeItem.title}`}
-                    className="w-full border-0 rounded-lg"
-                    style={{ height: 'calc(100vh - 340px)', minHeight: 420 }}
-                  />
+                  <div className="space-y-3">
+                    {frameState?.status === 'ready' && (
+                      <iframe
+                        key={activeItem.id}
+                        src={frameState.src}
+                        title={`GeoCampo · ${activeItem.title}`}
+                        className="w-full border-0 rounded-lg"
+                        style={{ height: 'calc(100vh - 380px)', minHeight: 420 }}
+                      />
+                    )}
+
+                    {frameState?.status === 'loading' && (
+                      <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-slate-200 bg-slate-50/60 py-16">
+                        <GeoCampoLinkIllustration />
+                        <p className="text-sm font-medium text-slate-700">Conectando con GeoCampo…</p>
+                      </div>
+                    )}
+
+                    {frameState?.status === 'error' && (
+                      <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed border-rose-200 bg-rose-50/40 py-16 text-center px-6">
+                        <GeoCampoLinkIllustration broken />
+                        <p className="text-sm font-semibold text-slate-800">No se pudo conectar con GeoCampo</p>
+                        <p className="max-w-sm text-xs text-slate-600">{frameState.message}</p>
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => loadGeoCampoFrame(activeItem.id as GeoCampoSectionKey)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            Reintentar
+                          </button>
+                          <a
+                            href={geoCampoDirectUrl(activeItem.id as GeoCampoSectionKey)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-800"
+                          >
+                            Abrir en pestaña nueva <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Escape siempre disponible, incluso con el iframe ya cargado --
+                        algunas ventanas internas de GeoCampo se ven mejor a pantalla completa. */}
+                    {frameState?.status === 'ready' && (
+                      <a
+                        href={geoCampoDirectUrl(activeItem.id as GeoCampoSectionKey)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:text-emerald-900"
+                      >
+                        Abrir en pestaña nueva <ExternalLink className="h-3 w-3" />
+                      </a>
+                    )}
+                  </div>
                 ) : (
                   children
                 )}

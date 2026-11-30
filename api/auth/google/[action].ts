@@ -117,6 +117,27 @@ const SSO_GEOCAMPO_POST_LOGIN_PATH = '/api/auth/google/sso-geocampo';
 // manda a loguearse aquí primero (reutilizando el mismo flujo OAuth de
 // app-login-start) y usa una cookie corta para recordar que hay que volver
 // a este mismo endpoint una vez vuelva del login.
+function signGeoCampoJwt(email: string, name: string | null): string {
+  const privateKeyPem = process.env.SSO_PRIVATE_KEY;
+  if (!privateKeyPem) {
+    throw new Error('El inicio de sesión con Geo-Campo no está configurado.');
+  }
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const header = { alg: 'EdDSA', typ: 'JWT' };
+  const payload = {
+    iss: 'https://informes-egdn.vercel.app',
+    aud: 'geocampo',
+    sub: email.trim().toLowerCase(),
+    name,
+    iat: nowSeconds,
+    exp: nowSeconds + 60,
+    jti: crypto.randomUUID(),
+  };
+  const signingInput = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(payload))}`;
+  const signature = edSign(null, Buffer.from(signingInput), createPrivateKey(privateKeyPem));
+  return `${signingInput}.${base64url(signature)}`;
+}
+
 async function ssoGeoCampo(request: VercelRequest, response: VercelResponse) {
   response.setHeader('Cache-Control', 'no-store');
   response.setHeader('Referrer-Policy', 'no-referrer');
@@ -139,6 +160,26 @@ async function ssoGeoCampo(request: VercelRequest, response: VercelResponse) {
         `) as any[])
       : [];
 
+    // Modo JSON (sin redirección): lo usa ConfigSpace.tsx para pedir el JWT
+    // con un fetch normal de la página de arriba -- ahí la cookie app_session
+    // SÍ viaja siempre (navegación de nivel superior, mismo sitio). Si en vez
+    // de esto el <iframe> navegaba él mismo hasta acá, la cookie podía no
+    // viajar (restricciones de cookies de terceros en navegación anidada) y
+    // esta ruta terminaba mandando a loguearse A GOOGLE DENTRO DEL IFRAME --
+    // Google nunca deja que su propio login se enmarque, así que la persona
+    // veía un 403 crudo de Google en vez de cualquier pantalla nuestra.
+    if (request.query.format === 'json') {
+      if (!authorizedUser) {
+        return response.status(401).json({ data: null, meta: {}, errors: ['No hay sesión de Seguimiento activa.'] });
+      }
+      try {
+        const jwt = signGeoCampoJwt(authorizedUser.email, authorizedUser.name);
+        return response.status(200).json({ data: { jwt, returnUrl }, meta: {}, errors: [] });
+      } catch (error) {
+        return response.status(503).json({ data: null, meta: {}, errors: [error instanceof Error ? error.message : 'No fue posible firmar el pase.'] });
+      }
+    }
+
     if (!authorizedUser) {
       // Mismo flujo que appLoginStart, pero agregando la cookie post_login
       // (corta, HttpOnly) para que el callback sepa a dónde volver -- sin
@@ -160,25 +201,12 @@ async function ssoGeoCampo(request: VercelRequest, response: VercelResponse) {
       return response.redirect(302, url);
     }
 
-    const privateKeyPem = process.env.SSO_PRIVATE_KEY;
-    if (!privateKeyPem) {
-      return response.status(503).send('El inicio de sesión con Geo-Campo no está configurado.');
+    let jwt: string;
+    try {
+      jwt = signGeoCampoJwt(authorizedUser.email, authorizedUser.name);
+    } catch (error) {
+      return response.status(503).send(error instanceof Error ? error.message : 'El inicio de sesión con Geo-Campo no está configurado.');
     }
-
-    const nowSeconds = Math.floor(Date.now() / 1000);
-    const header = { alg: 'EdDSA', typ: 'JWT' };
-    const payload = {
-      iss: 'https://informes-egdn.vercel.app',
-      aud: 'geocampo',
-      sub: String(authorizedUser.email).trim().toLowerCase(),
-      name: authorizedUser.name,
-      iat: nowSeconds,
-      exp: nowSeconds + 60,
-      jti: crypto.randomUUID(),
-    };
-    const signingInput = `${base64url(JSON.stringify(header))}.${base64url(JSON.stringify(payload))}`;
-    const signature = edSign(null, Buffer.from(signingInput), createPrivateKey(privateKeyPem));
-    const jwt = `${signingInput}.${base64url(signature)}`;
 
     return response.redirect(302, `${returnUrl}#sso=${jwt}`);
   } catch (error) {
