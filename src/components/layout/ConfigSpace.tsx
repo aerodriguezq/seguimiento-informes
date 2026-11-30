@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUpRight,
+  ChevronDown,
   ChevronRight,
   ExternalLink,
   FolderTree,
@@ -227,30 +228,25 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
   const prevItem = currentIndex > 0 ? visibleItems[currentIndex - 1] : null;
   const nextItem = currentIndex >= 0 && currentIndex < visibleItems.length - 1 ? visibleItems[currentIndex + 1] : null;
 
-  // Desplazamiento horizontal de la barra de navegación con flechas en los
-  // bordes, igual que el prototipo -- solo aparecen si hay contenido oculto.
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [canScrollLeft, setCanScrollLeft] = useState(false);
-  const [canScrollRight, setCanScrollRight] = useState(false);
-  const updateScrollIndicators = useCallback(() => {
-    const el = scrollRef.current;
-    if (!el) return;
-    setCanScrollLeft(el.scrollLeft > 4);
-    setCanScrollRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
+  // Selector desplegable de sección -- se cierra al elegir algo, al hacer
+  // clic afuera o con Escape.
+  const [navOpen, setNavOpen] = useState(false);
+  const navDropdownRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    updateScrollIndicators();
-    const el = scrollRef.current;
-    if (!el) return;
-    const observer = new ResizeObserver(updateScrollIndicators);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [updateScrollIndicators, visibleItems.length]);
-  const scrollNav = (direction: 'left' | 'right') => {
-    const el = scrollRef.current;
-    if (!el) return;
-    el.scrollBy({ left: direction === 'left' ? -240 : 240, behavior: 'smooth' });
-  };
+    if (!navOpen) return;
+    const handleClickOutside = (e: MouseEvent) => {
+      if (navDropdownRef.current && !navDropdownRef.current.contains(e.target as Node)) setNavOpen(false);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setNavOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [navOpen]);
 
   // Pide el JWT con un fetch normal de ESTA página (no desde dentro del
   // iframe) -- acá la cookie app_session siempre viaja porque es una
@@ -321,32 +317,58 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
         </div>
       </header>
 
-      {/* Barra de navegación horizontal -- las 9 secciones, de un vistazo */}
+      {/* Selector desplegable -- antes era una barra horizontal con las 9
+          secciones; con tantos ítems quedaban cortados en los bordes y
+          costaba entender qué decía cada uno. Un desplegable muestra cada
+          sección completa, agrupada por módulo. */}
       <div className="border-b border-slate-200/90 bg-white">
-        <nav aria-label="Secciones de configuración" className="relative mx-auto max-w-7xl px-2 sm:px-6 lg:px-8">
-          {canScrollLeft && (
-            <>
-              <div className="pointer-events-none absolute inset-y-0 left-0 z-10 w-12 bg-gradient-to-r from-white via-white/90 to-transparent sm:left-4 lg:left-6" />
+        <div className="relative mx-auto max-w-7xl px-4 py-2.5 sm:px-6 lg:px-8" ref={navDropdownRef}>
+          <button
+            type="button"
+            onClick={() => setNavOpen((v) => !v)}
+            aria-expanded={navOpen}
+            aria-haspopup="listbox"
+            className={[
+              'flex w-full max-w-sm items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left text-sm transition-colors sm:w-auto sm:min-w-[260px]',
+              activeItem ? `${getModuleOf(activeItem).tokens.navActiveBg} border-slate-200` : 'border-slate-200 bg-white hover:bg-slate-50',
+            ].join(' ')}
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              {activeItem ? (
+                <>
+                  <activeItem.icon className={`h-4 w-4 shrink-0 ${getModuleOf(activeItem).tokens.navIconActive}`} />
+                  <span className={`truncate font-semibold ${getModuleOf(activeItem).tokens.navActiveText}`}>{activeItem.title}</span>
+                </>
+              ) : (
+                <>
+                  <Settings2 className="h-4 w-4 shrink-0 text-slate-500" />
+                  <span className="truncate font-semibold text-slate-700">Todas las secciones</span>
+                </>
+              )}
+            </span>
+            <ChevronDown className={`h-4 w-4 shrink-0 text-slate-500 transition-transform ${navOpen ? 'rotate-180' : ''}`} />
+          </button>
+
+          {navOpen && (
+            <div
+              role="listbox"
+              className="absolute left-4 right-4 top-full z-30 mt-1.5 max-h-[70vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-lg sm:left-auto sm:right-auto sm:w-96"
+            >
               <button
                 type="button"
-                onClick={() => scrollNav('left')}
-                className="absolute top-1/2 left-1.5 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg border border-slate-200 bg-white/95 text-slate-700 shadow-xs hover:border-slate-300 hover:bg-slate-50 sm:left-4 lg:left-6"
+                onClick={() => { goToOverview(); setNavOpen(false); }}
+                className={[
+                  'mb-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-semibold transition-colors',
+                  !activeItem ? 'bg-slate-100 text-slate-900' : 'text-slate-700 hover:bg-slate-50',
+                ].join(' ')}
               >
-                <ArrowLeft className="h-3.5 w-3.5" />
+                <Settings2 className="h-4 w-4 shrink-0 text-slate-500" />
+                Todas las secciones
               </button>
-            </>
-          )}
 
-          <div
-            ref={scrollRef}
-            onScroll={updateScrollIndicators}
-            className="flex items-center gap-0.5 overflow-x-auto px-2 py-1.5 sm:px-0"
-            style={{ scrollbarWidth: 'none' }}
-          >
-            {visibleModules.map((mod, modIdx) => (
-              <React.Fragment key={mod.id}>
-                {modIdx > 0 && <div className="mx-1 h-5 w-px shrink-0 bg-slate-200 xl:mx-1.5" />}
-                <div className="flex shrink-0 items-center gap-0.5">
+              {visibleModules.map((mod) => (
+                <div key={mod.id} className="mt-2 first:mt-0">
+                  <p className={`px-3 pb-1 text-[11px] font-bold uppercase tracking-wider ${mod.tokens.headingText}`}>{mod.name}</p>
                   {mod.items.map((item) => {
                     const Icon = item.icon;
                     const isActive = activeItem?.id === item.id && activeItem.moduleId === item.moduleId;
@@ -354,42 +376,25 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
                       <button
                         key={`${item.moduleId}-${item.id}`}
                         type="button"
-                        onClick={() => selectItem(item)}
+                        onClick={() => { selectItem(item); setNavOpen(false); }}
                         className={[
-                          'group relative inline-flex min-h-[38px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-[13px] transition-all',
-                          mod.tokens.focusRing,
-                          isActive ? `${mod.tokens.navActiveBg} ${mod.tokens.navActiveText}` : 'font-medium text-slate-700 hover:bg-slate-50',
+                          'flex w-full items-start gap-2.5 rounded-lg px-3 py-2 text-left transition-colors',
+                          isActive ? mod.tokens.navActiveBg : 'hover:bg-slate-50',
                         ].join(' ')}
                       >
-                        <Icon className={`h-[15px] w-[15px] shrink-0 ${isActive ? mod.tokens.navIconActive : 'text-slate-500 group-hover:text-slate-800'}`} />
-                        {item.title}
-                        <span
-                          className={[
-                            'pointer-events-none absolute right-2.5 bottom-0.5 left-2.5 h-0.5 rounded-full transition-all',
-                            isActive ? `${mod.tokens.navActiveIndicator} opacity-100 scale-x-100` : 'bg-slate-300 opacity-0 scale-x-50 group-hover:opacity-40 group-hover:scale-x-90',
-                          ].join(' ')}
-                        />
+                        <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${isActive ? mod.tokens.navIconActive : 'text-slate-500'}`} />
+                        <span className="min-w-0">
+                          <span className={`block text-sm font-medium ${isActive ? mod.tokens.navActiveText : 'text-slate-800'}`}>{item.title}</span>
+                          <span className="block text-xs text-slate-500">{item.description}</span>
+                        </span>
                       </button>
                     );
                   })}
                 </div>
-              </React.Fragment>
-            ))}
-          </div>
-
-          {canScrollRight && (
-            <>
-              <div className="pointer-events-none absolute inset-y-0 right-0 z-10 w-12 bg-gradient-to-l from-white via-white/90 to-transparent sm:right-4 lg:right-6" />
-              <button
-                type="button"
-                onClick={() => scrollNav('right')}
-                className="absolute top-1/2 right-1.5 z-20 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg border border-slate-200 bg-white/95 text-slate-700 shadow-xs hover:border-slate-300 hover:bg-slate-50 sm:right-4 lg:right-6"
-              >
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-            </>
+              ))}
+            </div>
           )}
-        </nav>
+        </div>
       </div>
 
       {/* Contenido */}
