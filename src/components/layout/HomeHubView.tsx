@@ -9,10 +9,10 @@ import { useAuth } from '../../auth/AuthContext';
 // y rebota de vuelta.
 const GEO_CAMPO_URL = `/api/auth/google/sso-geocampo?return=${encodeURIComponent('https://geocampo-egdn.vercel.app/panel/')}`;
 
-// Ruta especial (no es un módulo real) que App.tsx reconoce para arrancar
-// derecho en el espacio de Configuración -- así esta tarjeta puede abrirlo
-// en una pestaña nueva de verdad (una URL real, no solo un cambio de estado
-// interno), mientras el usuario sigue trabajando en Informes en la otra.
+// Ruta real (config_home en App.tsx) a la que App.tsx arranca derecho en el
+// espacio de Configuración -- un lugar propio e independiente del shell de
+// Informes (otro diseño, otra navegación), aunque la navegación hacia ahí
+// sea en la misma pestaña, igual que "Informes" y "Geo-Campo".
 const CONFIGURACION_URL = '/configuracion';
 
 interface HomeHubViewProps {
@@ -22,14 +22,12 @@ interface HomeHubViewProps {
 }
 
 // Primera pantalla tras iniciar sesión: elegir a cuál de los sistemas
-// disponibles entrar. "Informes" lleva al shell de esta app tal cual
-// (Sidebar + Dashboard), en la misma pestaña. "Configuración" se abre en una
-// pestaña NUEVA (junta en un solo lugar la configuración de Informes y la de
-// GeoCampo, para poder seguir trabajando en Informes mientras se configura
-// algo). "Geo-Campo" también navega en la misma pestaña -- para volver a
-// esta pantalla desde ahí se usa el botón "Inicio" de GeoCampo. Desde
-// Informes se vuelve con el botón "Inicio" del Sidebar (ver onGoHome en
-// App.tsx).
+// disponibles entrar, siempre en la MISMA pestaña -- cada tarjeta lleva a un
+// espacio propio e independiente: "Informes" al shell de esta app (Sidebar +
+// Dashboard), "Configuración" a su panel propio (junta la configuración de
+// Informes y la de GeoCampo), "Geo-Campo" a su sistema externo. Para volver
+// a esta pantalla: desde Informes o Configuración, el botón "Inicio"; desde
+// GeoCampo, su propio botón "Inicio".
 export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpenSettings, onLogout }) => {
   const { user } = useAuth();
 
@@ -89,17 +87,15 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpe
           {canOpenSettings ? (
             <a
               href={CONFIGURACION_URL}
-              target="_blank"
-              rel="noopener noreferrer"
               className="group text-left bg-white rounded-2xl border border-slate-200 p-6 hover:border-indigo-400 hover:shadow-lg transition-all flex flex-col"
             >
               <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-700 group-hover:bg-indigo-100">
                 <Settings className="h-6 w-6" />
               </div>
               <h3 className="mt-4 text-base font-bold text-slate-900">Configuración</h3>
-              <p className="mt-1 text-xs text-slate-500 flex-1">Listas maestras de Informes y accesos de GeoCampo, en una pestaña aparte.</p>
+              <p className="mt-1 text-xs text-slate-500 flex-1">Listas maestras de Informes y accesos de GeoCampo, en su propio espacio.</p>
               <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-indigo-700">
-                Abrir en pestaña nueva <ArrowRight className="h-3.5 w-3.5" />
+                Entrar <ArrowRight className="h-3.5 w-3.5" />
               </span>
             </a>
           ) : (

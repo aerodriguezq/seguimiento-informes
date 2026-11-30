@@ -45,9 +45,14 @@ const GEOCAMPO_CARDS: GeoCampoCard[] = [
   { key: 'papelera', label: 'Papelera', description: 'Registros, fotos y usuarios eliminados.', icon: Trash2 },
 ];
 
+// Directo a GeoCampo, NO a nuestro endpoint SSO -- si GeoCampo ya guardó
+// sesión en el iframe (sessionStorage), la reusa sin pasar por nosotros; si
+// no, es GeoCampo quien navega el iframe a nuestro sso-geocampo con este
+// mismo URL como "return" (conserva espacio/embed/ir) y vuelve ya con el
+// pase. Antes, al apuntar siempre a sso-geocampo, cada cambio de sección
+// firmaba un JWT nuevo y GeoCampo creaba una sesión de 30 días por clic.
 function geoCampoEmbedUrl(section: GeoCampoSectionKey): string {
-  const returnUrl = `https://geocampo-egdn.vercel.app/panel/?espacio=config&embed=1&ir=${section}`;
-  return `/api/auth/google/sso-geocampo?return=${encodeURIComponent(returnUrl)}`;
+  return `https://geocampo-egdn.vercel.app/panel/?espacio=config&embed=1&ir=${section}`;
 }
 
 interface ConfigSpaceProps {
