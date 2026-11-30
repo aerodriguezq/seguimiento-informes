@@ -277,6 +277,20 @@ export const ConfigSpace: React.FC<ConfigSpaceProps> = ({
     else setFrameState(null);
   }, [geoCampoSection, loadGeoCampoFrame]);
 
+  // Si la sesión de GeoCampo caduca con el iframe ya abierto (pase vencido,
+  // o su sesión de 30 días expira), nos avisa por postMessage en vez de
+  // navegar el iframe él mismo -- pedimos un JWT nuevo y remontamos, sin que
+  // la persona tenga que darle a "Reintentar" a mano.
+  useEffect(() => {
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== 'https://geocampo-egdn.vercel.app') return;
+      if (event.data?.source !== 'geocampo' || event.data?.type !== 'sso-required') return;
+      if (geoCampoSection) loadGeoCampoFrame(geoCampoSection);
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [geoCampoSection, loadGeoCampoFrame]);
+
   return (
     <div className="min-h-screen text-slate-900" style={{ background: '#F8F9FB' }}>
       {/* Encabezado */}
