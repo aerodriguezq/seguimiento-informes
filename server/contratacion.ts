@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from './admin-auth.js';
-import { COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
+import { CAMPO_CUENTA_LABEL, COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
 import { readSheetsToken } from './google-oauth.js';
 import { getSheetValues, getSpreadsheetInfo } from './google-sheets.js';
 
@@ -102,6 +102,17 @@ function parseCuenta(data: any) {
     fechaEnvioPago: parseDate(data?.fechaEnvioPago, 'Envío a pago'),
     observaciones: text(data?.observaciones),
   };
+}
+
+// Al crear o editar una cuenta en la app. La importación no pasa por aquí: la
+// plantilla puede venir sin fechas y se guarda como viene.
+function parseCuentaCompleta(data: any) {
+  const cuenta = parseCuenta(data);
+  const faltan = camposFaltantes(cuenta);
+  if (faltan.length > 0) {
+    throw new HttpError(400, `Para el estado "${cuenta.estado}" falta: ${faltan.map((campo) => CAMPO_CUENTA_LABEL[campo]).join(', ')}.`);
+  }
+  return cuenta;
 }
 
 const fetchContratistas = (sql: SqlClient, projectId: number, id: number | null = null) => sql`
@@ -253,7 +264,7 @@ export async function handleContratacion(
         const contratistaId = parseId(data.contratistaId, 'El contratista');
         await assertProject(await projectOfContratista(sql, contratistaId));
         const periodo = parsePeriodo(data.periodo);
-        const c = parseCuenta(data);
+        const c = parseCuentaCompleta(data);
         const [row] = (await sql`
           INSERT INTO cuentas_cobro (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
             fecha_recepcion_corregida, fecha_aprobacion, fecha_envio_pago, observaciones)
@@ -272,7 +283,7 @@ export async function handleContratacion(
         const [current] = await fetchCuentas(sql, projectId, id);
         const merged = { ...current, ...data };
         const periodo = parsePeriodo(merged.periodo);
-        const c = parseCuenta(merged);
+        const c = parseCuentaCompleta(merged);
         await sql`
           UPDATE cuentas_cobro SET periodo = ${periodo}::date, estado = ${c.estado}, fecha_recepcion = ${c.fechaRecepcion}::date,
             fecha_devolucion = ${c.fechaDevolucion}::date, motivo_devolucion = ${c.motivoDevolucion},
