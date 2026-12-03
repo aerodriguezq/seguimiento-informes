@@ -1,5 +1,9 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from './admin-auth.js';
+import { COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
+import { getConnectedAccessToken, getDriveFileMeta, downloadDriveFileBuffer } from './google-drive.js';
+import { getSheetValues, listSheetTabs } from './google-sheets.js';
+import { getExcelValues, isExcelMimeType, loadExcelWorkbook } from './excel-seguimiento-source.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -7,18 +11,9 @@ import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from '
 
 type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 
-// Mismos valores que las listas desplegables de la plantilla de Excel -- se
-// repiten en src/components/contratacion/contratacionShared.ts y en los CHECK
-// de la migración 060.
-const DOCUMENTOS_OPCIONES = ['Sí', 'No', 'Pendiente'];
-const ESTADOS_CUENTA = [
-  'Pendiente por radicar', 'Recibida', 'En revisión', 'Devuelta con observaciones',
-  'Corregida / recibida de nuevo', 'Aprobada', 'Enviada a pago', 'Pagada',
-];
-
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
-  'contratacionGenerar', 'contratacionImport',
+  'contratacionGenerar', 'contratacionImport', 'contratacionHoja',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -63,7 +58,7 @@ function parseHonorarios(value: unknown): number | null {
   return amount;
 }
 
-function parseOption(value: unknown, options: string[], fallback: string, label: string): string {
+function parseOption(value: unknown, options: readonly string[], fallback: string, label: string): string {
   const raw = text(value) || fallback;
   if (!options.includes(raw)) throw new HttpError(400, `${label}: "${raw}" no es una opción válida.`);
   return raw;
@@ -72,8 +67,7 @@ function parseOption(value: unknown, options: string[], fallback: string, label:
 // La cédula se compara y se guarda sin puntos ni espacios, para que
 // "1.047.000" y "1047000" sean la misma persona.
 const normalizeCedula = (value: unknown) => text(value).replace(/[.\s]/g, '');
-const normalizeName = (nombres: unknown, apellidos: unknown) =>
-  `${text(nombres)} ${text(apellidos)}`.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const normalizeName = (nombres: unknown, apellidos: unknown) => normalizeText(`${text(nombres)} ${text(apellidos)}`);
 
 function parseContratista(data: any) {
   const nombres = text(data?.nombres);
@@ -315,74 +309,100 @@ export async function handleContratacion(
       return ok({ created: rows.length }, 201);
     }
 
-    // Importación de la plantilla. Quien ya existe en el proyecto (misma
-    // cédula, o mismo nombre si a alguno de los dos le falta la cédula) se
-    // omite: reimportar nunca pisa lo que ya se editó en la app.
+    // Hoja de Google Sheets vinculada al proyecto: GET trae el enlace
+    // guardado; POST la lee y, si sirve, guarda el enlace.
+    if (kind === 'contratacionHoja') {
+      const projectId = parseId(request.method === 'GET' ? request.query.projectId : data.projectId, 'El proyecto');
+      await assertProject(projectId);
+      if (request.method === 'GET') {
+        const [row] = (await sql`SELECT url, nombre FROM contratacion_hojas WHERE proyecto_id = ${projectId}`) as any[];
+        return ok(row ?? null);
+      }
+      if (request.method === 'POST') {
+        const accessToken = await getConnectedAccessToken(sql);
+        if (!accessToken) throw new HttpError(503, 'No hay una cuenta de Google conectada. Un administrador debe conectarla en Fuentes Drive.');
+        const hoja = await leerHojaDeGoogle(accessToken, text(data.url));
+        await sql`
+          INSERT INTO contratacion_hojas (proyecto_id, url, nombre) VALUES (${projectId}, ${hoja.url}, ${hoja.nombre})
+          ON CONFLICT (proyecto_id) DO UPDATE SET url = EXCLUDED.url, nombre = EXCLUDED.nombre, leida_en = NOW()
+        `;
+        return ok(hoja);
+      }
+    }
+
+    // Importación de la plantilla. Agrega a quien falta y, a quien ya existe,
+    // solo le completa los campos vacíos: nunca pisa lo escrito en la app.
+    // Con dryRun devuelve el plan sin guardar nada.
     if (kind === 'contratacionImport' && request.method === 'POST') {
       const projectId = parseId(data.projectId, 'El proyecto');
       await assertProject(projectId);
       const rows = Array.isArray(data.rows) ? data.rows : [];
-      if (rows.length === 0) throw new HttpError(400, 'El archivo no tiene filas para importar.');
-      if (rows.length > 1000) throw new HttpError(400, 'El archivo supera el máximo de 1.000 filas.');
-      const hasCuentas = rows.some((row: any) => row?.cuenta);
-      const periodo = hasCuentas ? parsePeriodo(data.periodo) : null;
+      if (rows.length === 0) throw new HttpError(400, 'No hay filas para importar.');
+      if (rows.length > 1000) throw new HttpError(400, 'Se superó el máximo de 1.000 filas.');
+      const periodo = rows.some((row: any) => row?.cuenta) ? parsePeriodo(data.periodo) : null;
+      const { entradas, plan } = planificar(rows, await fetchContratistas(sql, projectId), await fetchCuentas(sql, projectId), periodo);
 
-      const known = (await sql`
-        SELECT nombres, apellidos, cedula, numero FROM contratistas WHERE proyecto_id = ${projectId}
-      `) as any[];
-      const people = known.map((p) => ({ cedula: normalizeCedula(p.cedula), name: normalizeName(p.nombres, p.apellidos) }));
-      let nextNumero = known.reduce((max, p) => Math.max(max, Number(p.numero)), 0) + 1;
-
-      const toInsert: any[] = [];
-      const skipped: string[] = [];
-      rows.forEach((row: any, index: number) => {
-        let contratista;
-        let cuenta;
-        try {
-          contratista = parseContratista(row);
-          cuenta = row?.cuenta ? parseCuenta(row.cuenta) : null;
-        } catch (error) {
-          if (error instanceof HttpError) throw new HttpError(400, `Fila ${Number(row?.fila) || index + 1}: ${error.message}`);
-          throw error;
-        }
-        const name = normalizeName(contratista.nombres, contratista.apellidos);
-        const exists = people.some((p) => (p.cedula && contratista.cedula ? p.cedula === contratista.cedula : p.name === name));
-        if (exists) {
-          skipped.push(`${contratista.nombres} ${contratista.apellidos}`.trim());
-          return;
-        }
-        people.push({ cedula: contratista.cedula, name });
-        toInsert.push({ numero: nextNumero++, ...contratista, cuenta });
-      });
-
-      if (toInsert.length > 0) {
-        // Todo en una sola sentencia: o entran todas las personas con sus
-        // cuentas, o no entra ninguna.
+      if (!data.dryRun && entradas.length > 0) {
+        // Todo en una sola sentencia: o entra completo, o no entra nada. Los
+        // CASE repiten la regla de "solo vacíos" sobre el dato vigente, por
+        // si alguien lo editó después de la vista previa.
         await sql`
           WITH src AS (
-            SELECT * FROM jsonb_to_recordset(${JSON.stringify(toInsert)}::jsonb) AS x(
-              numero INTEGER, nombres TEXT, apellidos TEXT, cedula TEXT, celular TEXT, celular2 TEXT, cargo TEXT, municipio TEXT,
+            SELECT * FROM jsonb_to_recordset(${JSON.stringify(entradas)}::jsonb) AS x(
+              id BIGINT, numero INTEGER, nombres TEXT, apellidos TEXT, cedula TEXT, celular TEXT, celular2 TEXT, cargo TEXT, municipio TEXT,
               honorarios NUMERIC, "fechaSolicitudDocumentos" DATE, "documentosCompletos" TEXT, "fechaSolicitudJuridica" DATE,
-              "fechaRecepcionContrato" DATE, "numeroContrato" TEXT, "fechaInicio" DATE, observaciones TEXT, cuenta JSONB
+              "fechaRecepcionContrato" DATE, "numeroContrato" TEXT, "fechaInicio" DATE, observaciones TEXT, completar BOOLEAN, cuenta JSONB
             )
           ), ins AS (
             INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, honorarios_mensuales,
               fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio, observaciones)
             SELECT ${projectId}::bigint, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, honorarios,
               "fechaSolicitudDocumentos", "documentosCompletos", "fechaSolicitudJuridica", "fechaRecepcionContrato", "numeroContrato", "fechaInicio", observaciones
-            FROM src
+            FROM src WHERE id IS NULL
             RETURNING contratista_id, numero
+          ), upd AS (
+            UPDATE contratistas c SET
+              apellidos = CASE WHEN c.apellidos = '' THEN src.apellidos ELSE c.apellidos END,
+              cedula = CASE WHEN c.cedula = '' THEN src.cedula ELSE c.cedula END,
+              celular = CASE WHEN c.celular = '' THEN src.celular ELSE c.celular END,
+              celular2 = CASE WHEN c.celular2 = '' THEN src.celular2 ELSE c.celular2 END,
+              cargo = CASE WHEN c.cargo = '' THEN src.cargo ELSE c.cargo END,
+              municipio = CASE WHEN c.municipio = '' THEN src.municipio ELSE c.municipio END,
+              honorarios_mensuales = COALESCE(c.honorarios_mensuales, src.honorarios),
+              fecha_solicitud_documentos = COALESCE(c.fecha_solicitud_documentos, src."fechaSolicitudDocumentos"),
+              documentos_completos = CASE WHEN c.documentos_completos = 'Pendiente' THEN src."documentosCompletos" ELSE c.documentos_completos END,
+              fecha_solicitud_juridica = COALESCE(c.fecha_solicitud_juridica, src."fechaSolicitudJuridica"),
+              fecha_recepcion_contrato = COALESCE(c.fecha_recepcion_contrato, src."fechaRecepcionContrato"),
+              numero_contrato = CASE WHEN c.numero_contrato = '' THEN src."numeroContrato" ELSE c.numero_contrato END,
+              fecha_inicio = COALESCE(c.fecha_inicio, src."fechaInicio"),
+              observaciones = CASE WHEN c.observaciones = '' THEN src.observaciones ELSE c.observaciones END,
+              updated_at = NOW()
+            FROM src WHERE src.completar AND c.contratista_id = src.id AND c.proyecto_id = ${projectId}::bigint
+          ), destino AS (
+            SELECT COALESCE(src.id, ins.contratista_id) AS contratista_id, src.cuenta
+            FROM src LEFT JOIN ins ON src.id IS NULL AND ins.numero = src.numero
+            WHERE jsonb_typeof(src.cuenta) = 'object'
           )
-          INSERT INTO cuentas_cobro (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
+          INSERT INTO cuentas_cobro AS cc (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
             fecha_recepcion_corregida, fecha_aprobacion, fecha_envio_pago, observaciones)
-          SELECT ins.contratista_id, 1, ${periodo}::date, src.cuenta->>'estado', (src.cuenta->>'fechaRecepcion')::date,
-            (src.cuenta->>'fechaDevolucion')::date, src.cuenta->>'motivoDevolucion', (src.cuenta->>'fechaRecepcionCorregida')::date,
-            (src.cuenta->>'fechaAprobacion')::date, (src.cuenta->>'fechaEnvioPago')::date, src.cuenta->>'observaciones'
-          FROM ins JOIN src ON src.numero = ins.numero
-          WHERE jsonb_typeof(src.cuenta) = 'object'
+          SELECT d.contratista_id, COALESCE((SELECT MAX(p.numero) FROM cuentas_cobro p WHERE p.contratista_id = d.contratista_id), 0) + 1,
+            ${periodo}::date, d.cuenta->>'estado', (d.cuenta->>'fechaRecepcion')::date, (d.cuenta->>'fechaDevolucion')::date,
+            d.cuenta->>'motivoDevolucion', (d.cuenta->>'fechaRecepcionCorregida')::date, (d.cuenta->>'fechaAprobacion')::date,
+            (d.cuenta->>'fechaEnvioPago')::date, d.cuenta->>'observaciones'
+          FROM destino d
+          ON CONFLICT (contratista_id, periodo) DO UPDATE SET
+            estado = CASE WHEN cc.estado = 'Pendiente por radicar' THEN EXCLUDED.estado ELSE cc.estado END,
+            fecha_recepcion = COALESCE(cc.fecha_recepcion, EXCLUDED.fecha_recepcion),
+            fecha_devolucion = COALESCE(cc.fecha_devolucion, EXCLUDED.fecha_devolucion),
+            motivo_devolucion = CASE WHEN cc.motivo_devolucion = '' THEN EXCLUDED.motivo_devolucion ELSE cc.motivo_devolucion END,
+            fecha_recepcion_corregida = COALESCE(cc.fecha_recepcion_corregida, EXCLUDED.fecha_recepcion_corregida),
+            fecha_aprobacion = COALESCE(cc.fecha_aprobacion, EXCLUDED.fecha_aprobacion),
+            fecha_envio_pago = COALESCE(cc.fecha_envio_pago, EXCLUDED.fecha_envio_pago),
+            observaciones = CASE WHEN cc.observaciones = '' THEN EXCLUDED.observaciones ELSE cc.observaciones END,
+            updated_at = NOW()
         `;
       }
-      return ok({ created: toInsert.length, skipped }, 201);
+      return ok(plan, data.dryRun ? 200 : 201);
     }
 
     throw new HttpError(405, 'Operación no soportada.');
@@ -390,7 +410,10 @@ export async function handleContratacion(
     const fail = (status: number, message: string) => response.status(status).json({ data: null, meta: {}, errors: [message] });
     if (error instanceof HttpError) return fail(error.status, error.message);
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
-    if (code === '42P01') return fail(503, 'Falta ejecutar la migración 060 (Contratación) en la base de datos.');
+    if (code === '42P01') {
+      const migracion = String((error as Error).message).includes('contratacion_hojas') ? '061' : '060';
+      return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
+    }
     if (code === '23503') return fail(404, 'El proyecto o el contratista ya no existe.');
     if (code === '23505') {
       if (constraint === 'idx_contratistas_cedula') return fail(409, 'Ya hay una persona con esa cédula en este proyecto.');
@@ -408,4 +431,143 @@ function mapContratista(row: any) {
 
 function mapCuenta(row: any) {
   return { ...row, id: String(row.id), contratistaId: String(row.contratistaId) };
+}
+
+const GOOGLE_SHEETS_MIME = 'application/vnd.google-apps.spreadsheet';
+
+// Solo sale de aquí lo leído en las columnas de la plantilla: el resto de la
+// hoja (y cualquier hoja que no sea la plantilla) nunca llega al navegador.
+async function leerHojaDeGoogle(accessToken: string, rawUrl: string): Promise<PlantillaLeida & { url: string; nombre: string }> {
+  const match = rawUrl.match(/^https:\/\/(?:docs|drive)\.google\.com\/.*?\/d\/([\w-]{20,})/);
+  if (!match) throw new HttpError(400, 'Pega el enlace completo de la hoja (https://docs.google.com/spreadsheets/d/…).');
+  const fileId = match[1];
+  const gid = rawUrl.match(/[#?&]gid=(\d+)/)?.[1] ?? null;
+
+  try {
+    const meta = await getDriveFileMeta(accessToken, fileId);
+    let plantilla: PlantillaLeida | null = null;
+    if (meta.mimeType === GOOGLE_SHEETS_MIME) {
+      // Primero la pestaña del enlace; si no es la plantilla, las demás.
+      const tabs = await listSheetTabs(accessToken, fileId);
+      const ordered = [...tabs.filter((tab) => tab.id === gid), ...tabs.filter((tab) => tab.id !== gid)].slice(0, 20);
+      for (const tab of ordered) {
+        plantilla = leerPestana(await getSheetValues(accessToken, fileId, tab.name));
+        if (plantilla) break;
+      }
+    } else if (isExcelMimeType(meta.mimeType)) {
+      const workbook = await loadExcelWorkbook(await downloadDriveFileBuffer(accessToken, fileId));
+      for (const sheet of workbook.worksheets) {
+        plantilla = leerPestana(getExcelValues(sheet));
+        if (plantilla) break;
+      }
+    } else {
+      throw new HttpError(400, 'El enlace no es de una hoja de Google Sheets ni de un Excel.');
+    }
+    if (!plantilla) throw new HttpError(400, 'Ninguna pestaña de esa hoja tiene las columnas "Nombres" y "Apellidos" de la plantilla.');
+    return { ...plantilla, url: `https://docs.google.com/spreadsheets/d/${fileId}/edit${gid ? `#gid=${gid}` : ''}`, nombre: meta.name };
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    console.error('No fue posible leer la hoja de Contratación', error);
+    const message = error instanceof Error ? error.message : '';
+    if (/not found|permission|forbidden/i.test(message)) {
+      throw new HttpError(400, 'La cuenta de Google conectada en Fuentes Drive no puede abrir esa hoja. Compártela con esa cuenta e intenta de nuevo.');
+    }
+    if (/Fuentes Drive|expiró/.test(message)) throw new HttpError(503, message);
+    throw new HttpError(502, 'Google no permitió leer la hoja en este momento. Intenta de nuevo.');
+  }
+}
+
+const CAMPOS_PERSONA = COLUMNS.filter((col) => col.group !== 'cuenta' && !['numero', 'nombres'].includes(col.key));
+const CAMPOS_CUENTA = COLUMNS.filter((col) => col.group === 'cuenta');
+
+// "Pendiente" y "Pendiente por radicar" son los valores con los que nace cada
+// registro, así que cuentan como vacíos.
+const esVacio = (key: string, value: unknown) =>
+  value === null || value === undefined || value === ''
+  || (key === 'documentosCompletos' && value === 'Pendiente')
+  || (key === 'estado' && value === 'Pendiente por radicar');
+
+function comparar(campos: typeof COLUMNS, actual: any, nuevo: any) {
+  const completa: string[] = [];
+  const distintos: string[] = [];
+  campos.forEach(({ key, header, type }) => {
+    if (esVacio(key, nuevo[key])) return;
+    if (esVacio(key, actual[key])) completa.push(header);
+    else if (type === 'money' ? Number(actual[key]) !== Number(nuevo[key]) : normalizeText(actual[key]) !== normalizeText(nuevo[key])) distintos.push(header);
+  });
+  return { completa, distintos };
+}
+
+function planificar(rows: any[], contratistas: any[], cuentas: any[], periodo: string | null) {
+  const entradas: any[] = [];
+  const plan = {
+    nuevas: [] as string[],
+    completadas: [] as { nombre: string; campos: string[] }[],
+    cuentasNuevas: 0,
+    cuentasCompletadas: [] as { nombre: string; campos: string[] }[],
+    distintos: [] as { nombre: string; campos: string[] }[], // se conservan como están en la app
+    omitidas: [] as string[],
+  };
+  const gente = contratistas.map((c) => ({ actual: c as any, cedula: normalizeCedula(c.cedula), name: normalizeName(c.nombres, c.apellidos) }));
+  const usadas = new Set<any>();
+  let nextNumero = contratistas.reduce((max, c) => Math.max(max, Number(c.numero)), 0) + 1;
+
+  rows.forEach((row, index) => {
+    const fila = Number(row?.fila) || index + 1;
+    let persona: ReturnType<typeof parseContratista>;
+    let cuenta: ReturnType<typeof parseCuenta> | null;
+    try {
+      persona = parseContratista(row);
+      cuenta = row?.cuenta ? parseCuenta(row.cuenta) : null;
+    } catch (error) {
+      if (error instanceof HttpError) throw new HttpError(400, `Fila ${fila}: ${error.message}`);
+      throw error;
+    }
+    const nombre = `${persona.nombres} ${persona.apellidos}`.trim();
+    const name = normalizeName(persona.nombres, persona.apellidos);
+
+    // Misma cédula; o mismo nombre, si a alguno de los dos le falta la cédula.
+    const porCedula = persona.cedula ? gente.filter((g) => g.cedula === persona.cedula) : [];
+    const matches = porCedula.length > 0 ? porCedula : gente.filter((g) => g.name === name && (!g.cedula || !persona.cedula));
+    if (matches.length > 1) {
+      plan.omitidas.push(`Fila ${fila}, ${nombre}: hay varias personas con ese nombre. Completa la cédula para distinguirlas.`);
+      return;
+    }
+    const match = matches[0];
+    if (match && usadas.has(match)) {
+      plan.omitidas.push(`Fila ${fila}, ${nombre}: está repetida en la hoja.`);
+      return;
+    }
+
+    if (!match) {
+      const nueva = { actual: null, cedula: persona.cedula, name };
+      gente.push(nueva);
+      usadas.add(nueva);
+      plan.nuevas.push(nombre);
+      if (cuenta) plan.cuentasNuevas += 1;
+      entradas.push({ id: null, numero: nextNumero++, ...persona, completar: false, cuenta });
+      return;
+    }
+
+    usadas.add(match);
+    const { completa, distintos } = comparar(CAMPOS_PERSONA, match.actual, persona);
+    if (completa.length > 0) plan.completadas.push({ nombre, campos: completa });
+    let cuentaAGuardar = cuenta;
+    if (cuenta) {
+      const actual = cuentas.find((c) => String(c.contratistaId) === String(match.actual.id) && `${c.periodo}-01` === periodo);
+      if (!actual) {
+        plan.cuentasNuevas += 1;
+      } else {
+        const cambios = comparar(CAMPOS_CUENTA, actual, cuenta);
+        distintos.push(...cambios.distintos);
+        if (cambios.completa.length > 0) plan.cuentasCompletadas.push({ nombre, campos: cambios.completa });
+        else cuentaAGuardar = null;
+      }
+    }
+    if (distintos.length > 0) plan.distintos.push({ nombre, campos: distintos });
+    if (completa.length > 0 || cuentaAGuardar) {
+      entradas.push({ id: Number(match.actual.id), numero: null, ...persona, completar: completa.length > 0, cuenta: cuentaAGuardar });
+    }
+  });
+  return { entradas, plan };
 }

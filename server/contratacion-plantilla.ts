@@ -1,0 +1,188 @@
+// Lectura de la plantilla "Seguimiento contratacion (VF)". Módulo puro, sin
+// dependencias: lo usan el backend (Google Sheets) y el navegador (archivo
+// Excel), para que las dos fuentes se lean con exactamente las mismas reglas.
+
+export const DOCUMENTOS_OPCIONES = ['Sí', 'No', 'Pendiente'] as const;
+
+export const ESTADOS_CUENTA = [
+  'Pendiente por radicar',
+  'Recibida',
+  'En revisión',
+  'Devuelta con observaciones',
+  'Corregida / recibida de nuevo',
+  'Aprobada',
+  'Enviada a pago',
+  'Pagada',
+] as const;
+
+export function normalizeText(value: unknown): string {
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// Columnas de la plantilla, en su orden. La misma lista sirve para leerla y
+// para exportar, así lo exportado se puede volver a importar.
+export type Col = { header: string; key: string; group: 'datos' | 'contratacion' | 'cuenta'; type?: 'date' | 'money'; width: number };
+
+export const COLUMNS: Col[] = [
+  { header: 'No.', key: 'numero', group: 'datos', width: 6 },
+  { header: 'Nombres', key: 'nombres', group: 'datos', width: 20 },
+  { header: 'Apellidos', key: 'apellidos', group: 'datos', width: 20 },
+  { header: 'No. de cédula', key: 'cedula', group: 'datos', width: 15 },
+  { header: 'Celular', key: 'celular', group: 'datos', width: 13 },
+  { header: 'Celular 2', key: 'celular2', group: 'datos', width: 13 },
+  { header: 'Cargo', key: 'cargo', group: 'datos', width: 32 },
+  { header: 'Municipio', key: 'municipio', group: 'datos', width: 24 },
+  { header: 'Honorarios mensuales', key: 'honorarios', group: 'datos', type: 'money', width: 16 },
+  { header: 'Solicitud de documentos al personal (fecha)', key: 'fechaSolicitudDocumentos', group: 'contratacion', type: 'date', width: 18 },
+  { header: 'Documentos completos', key: 'documentosCompletos', group: 'contratacion', width: 14 },
+  { header: 'Fecha de solicitud a jurídica', key: 'fechaSolicitudJuridica', group: 'contratacion', type: 'date', width: 16 },
+  { header: 'Recepción de contrato enviado por jurídica (fecha)', key: 'fechaRecepcionContrato', group: 'contratacion', type: 'date', width: 20 },
+  { header: 'No. de contrato', key: 'numeroContrato', group: 'contratacion', width: 16 },
+  { header: 'Fecha de inicio', key: 'fechaInicio', group: 'contratacion', type: 'date', width: 14 },
+  { header: 'Observaciones contratación', key: 'observaciones', group: 'contratacion', width: 34 },
+  { header: 'Estado de la cuenta', key: 'estado', group: 'cuenta', width: 26 },
+  { header: 'Fecha de recepción de la cuenta', key: 'fechaRecepcion', group: 'cuenta', type: 'date', width: 16 },
+  { header: 'Fecha de devolución con observaciones', key: 'fechaDevolucion', group: 'cuenta', type: 'date', width: 18 },
+  { header: 'Observaciones / motivo de devolución', key: 'motivoDevolucion', group: 'cuenta', width: 34 },
+  { header: 'Fecha de recepción de la cuenta corregida', key: 'fechaRecepcionCorregida', group: 'cuenta', type: 'date', width: 18 },
+  { header: 'Fecha de aprobación', key: 'fechaAprobacion', group: 'cuenta', type: 'date', width: 14 },
+  { header: 'Fecha de envío a pago', key: 'fechaEnvioPago', group: 'cuenta', type: 'date', width: 14 },
+  { header: 'Observaciones cuenta de cobro', key: 'observaciones', group: 'cuenta', width: 40 },
+];
+
+export type FilaImportada = { fila: number; nombres: string; apellidos: string; honorarios: number | null; cargo: string; cuenta: Record<string, unknown> | null } & Record<string, unknown>;
+export interface PlantillaLeida {
+  filas: FilaImportada[];
+  errores: string[]; // impiden importar
+  avisos: string[]; // se importan igual, para revisar
+}
+
+// Devuelve null si la pestaña no es la de la plantilla. `firstRow` es la fila
+// (desde 0) en la que arranca `grid` dentro de la hoja.
+export function leerPestana(grid: unknown[][], firstRow = 0): PlantillaLeida | null {
+  const headerIndex = new Map(COLUMNS.map((col) => [normalizeText(col.header), col]));
+  const headerRow = grid.findIndex((row) => {
+    const cells = row.map(normalizeText);
+    return cells.includes('nombres') && cells.includes('apellidos');
+  });
+  if (headerRow === -1) return null;
+
+  const cols = grid[headerRow].map((cell) => headerIndex.get(normalizeText(cell)) ?? null);
+  const errores: string[] = [];
+  const avisos: string[] = [];
+  const faltantes = COLUMNS.filter((col) => col.key !== 'numero' && !cols.includes(col)).map((col) => col.header);
+  if (faltantes.length > 0) avisos.push(`Columnas que no están en el archivo y quedarán vacías: ${faltantes.join(', ')}.`);
+
+  const filas: FilaImportada[] = [];
+
+  grid.slice(headerRow + 1).forEach((row, i) => {
+    const fila = firstRow + headerRow + 2 + i;
+    const persona: Record<string, unknown> = {};
+    const cuenta: Record<string, unknown> = {};
+    row.forEach((value, c) => {
+      const col = cols[c];
+      if (!col || col.key === 'numero') return;
+      const target = col.group === 'cuenta' ? cuenta : persona;
+      const raw = typeof value === 'string' ? value.trim() : value;
+      if (raw === null || raw === undefined || raw === '') return;
+      if (typeof raw === 'string' && /^#(N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!|ERROR!)$/.test(raw)) {
+        errores.push(`Fila ${fila}, ${col.header}: la fórmula da error (${raw}).`);
+        return;
+      }
+
+      if (col.type === 'date') {
+        const iso = toIsoDate(raw);
+        if (iso) target[col.key] = iso;
+        else errores.push(`Fila ${fila}, ${col.header}: "${raw}" no es una fecha válida.`);
+      } else if (col.type === 'money') {
+        const amount = toAmount(raw);
+        if (amount !== null) target[col.key] = amount;
+        else errores.push(`Fila ${fila}, ${col.header}: "${raw}" no es un valor válido.`);
+      } else if (col.key === 'documentosCompletos' || col.key === 'estado') {
+        const options: readonly string[] = col.key === 'estado' ? ESTADOS_CUENTA : DOCUMENTOS_OPCIONES;
+        const match = options.find((option) => normalizeText(option) === normalizeText(raw));
+        if (match) target[col.key] = match;
+        else errores.push(`Fila ${fila}, ${col.header}: "${raw}" no está en la lista de opciones.`);
+      } else {
+        target[col.key] = String(raw);
+      }
+    });
+
+    const tieneCuenta = Object.keys(cuenta).length > 0;
+    if (!persona.nombres) {
+      // Las filas con solo "Pendiente" prellenado cuentan como vacías.
+      const conDatos = Object.keys(persona).some((key) => key !== 'documentosCompletos') || Object.keys(cuenta).some((key) => key !== 'estado');
+      if (conDatos) errores.push(`Fila ${fila}: faltan los nombres.`);
+      return;
+    }
+    filas.push({
+      ...persona,
+      fila,
+      nombres: String(persona.nombres),
+      apellidos: String(persona.apellidos ?? ''),
+      cargo: String(persona.cargo ?? ''),
+      honorarios: (persona.honorarios as number | undefined) ?? null,
+      cuenta: tieneCuenta ? cuenta : null,
+    });
+  });
+
+  if (filas.length === 0) errores.push('La hoja no tiene contratistas.');
+  avisos.push(...honorariosAtipicos(filas));
+  const sinCedula = filas.filter((f) => !f.cedula).length;
+  if (sinCedula > 0) avisos.push(`${sinCedula} persona(s) sin número de cédula. Se reconocerán por nombre hasta que la completes.`);
+  return { filas, errores, avisos };
+}
+
+// Excel y Google Sheets entregan las fechas como número de serie.
+const SERIAL_EPOCH = Date.UTC(1899, 11, 30);
+
+function toIsoDate(value: unknown): string | null {
+  if (typeof value === 'number') {
+    if (value < 1 || value > 100000) return null;
+    return new Date(SERIAL_EPOCH + Math.floor(value) * 86400000).toISOString().slice(0, 10);
+  }
+  const str = String(value);
+  const iso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  const latin = str.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  let y: number, m: number, d: number;
+  if (iso) [y, m, d] = [Number(iso[1]), Number(iso[2]), Number(iso[3])];
+  else if (latin) [y, m, d] = [Number(latin[3]), Number(latin[2]), Number(latin[1])];
+  else return null;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) return null;
+  return date.toISOString().slice(0, 10);
+}
+
+// Acepta número o texto en pesos: "$ 3.000.000", "3,000,000", "3.000.000,50".
+function toAmount(value: unknown): number | null {
+  if (typeof value === 'number') return value >= 0 ? value : null;
+  const str = String(value).replace(/[$\s]/g, '');
+  if (!/^\d{1,3}([.,]\d{3})*([.,]\d{1,2})?$|^\d+([.,]\d{1,2})?$/.test(str)) return null;
+  const decimals = str.match(/[.,](\d{1,2})$/);
+  const integer = (decimals ? str.slice(0, -decimals[0].length) : str).replace(/[.,]/g, '');
+  return Number(`${integer}.${decimals ? decimals[1] : '0'}`);
+}
+
+// Avisa cuando unos honorarios están muy lejos del valor usual de su cargo
+// (típico: un cero de más o de menos). No los corrige.
+function honorariosAtipicos(filas: FilaImportada[]): string[] {
+  const avisos: string[] = [];
+  const porCargo = new Map<string, FilaImportada[]>();
+  filas.forEach((f) => {
+    if (f.honorarios === null || !f.cargo) return;
+    const key = normalizeText(f.cargo);
+    porCargo.set(key, [...(porCargo.get(key) ?? []), f]);
+  });
+  porCargo.forEach((grupo) => {
+    if (grupo.length < 3) return;
+    const ordenados = grupo.map((f) => f.honorarios as number).sort((a, b) => a - b);
+    const usual = ordenados[Math.floor(ordenados.length / 2)];
+    grupo.forEach((f) => {
+      const valor = f.honorarios as number;
+      if (valor > usual * 4 || valor < usual / 4) {
+        avisos.push(`Fila ${f.fila}, ${`${f.nombres} ${f.apellidos}`.trim()}: honorarios de $ ${valor.toLocaleString('es-CO')}; lo usual para ${f.cargo} es $ ${usual.toLocaleString('es-CO')}.`);
+      }
+    });
+  });
+  return avisos;
+}

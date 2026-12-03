@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
-import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload, X } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileSpreadsheet, Link2, Upload, X } from 'lucide-react';
 import { Project } from '../../types';
-import { contratacionRequest } from './contratacionShared';
-import { leerPlantilla, PlantillaLeida } from './contratacionExcel';
+import { contratacionRequest, fmtPeriodo } from './contratacionShared';
+import { leerArchivo } from './contratacionExcel';
+import type { PlantillaLeida } from '../../../server/contratacion-plantilla';
 
 interface ImportContratacionModalProps {
   projects: Project[]; // solo los que tienen Contratación activa
@@ -11,112 +12,188 @@ interface ImportContratacionModalProps {
   onImported: (projectId: string) => Promise<void>;
 }
 
+type Cambio = { nombre: string; campos: string[] };
+interface Plan {
+  nuevas: string[];
+  completadas: Cambio[];
+  cuentasNuevas: number;
+  cuentasCompletadas: Cambio[];
+  distintos: Cambio[];
+  omitidas: string[];
+}
+
+type Fuente = 'sheets' | 'excel';
+const INPUT = 'w-full rounded-lg border border-slate-200 px-2.5 py-2 outline-none focus:border-teal-600';
+
 export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = ({ projects, currentProjectId, onClose, onImported }) => {
   const [projectId, setProjectId] = useState(projects.some((p) => p.id === currentProjectId) ? currentProjectId : '');
-  const [periodo, setPeriodo] = useState('');
+  const [fuente, setFuente] = useState<Fuente>('sheets');
+  const [url, setUrl] = useState('');
+  const [hoja, setHoja] = useState<{ url: string; nombre: string } | null>(null);
   const [fileName, setFileName] = useState('');
+  const [periodo, setPeriodo] = useState('');
   const [plantilla, setPlantilla] = useState<PlantillaLeida | null>(null);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [isDone, setIsDone] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [error, setError] = useState('');
-  const [result, setResult] = useState<{ created: number; skipped: string[] } | null>(null);
+  const projectRef = useRef(projectId);
+  projectRef.current = projectId;
 
-  const conCuenta = plantilla?.filas.filter((f) => f.cuenta).length ?? 0;
+  const resetLectura = () => {
+    setPlantilla(null);
+    setPlan(null);
+    setFileName('');
+    setError('');
+  };
 
-  const handleFile = async (event: React.ChangeEvent<HTMLInputElement>) => {
+  // Enlace guardado del proyecto. Si no se puede consultar, se pega a mano.
+  useEffect(() => {
+    setHoja(null);
+    setUrl('');
+    if (!projectId) return;
+    contratacionRequest<{ url: string; nombre: string } | null>('GET', { kind: 'contratacionHoja', projectId })
+      .then((saved) => {
+        if (!saved || projectRef.current !== projectId) return;
+        setHoja(saved);
+        setUrl((prev) => prev || saved.url);
+      })
+      .catch(() => {});
+  }, [projectId]);
+
+  const run = async (action: () => Promise<void>, fallback: string) => {
+    setIsBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (err) {
+      setError(err instanceof Error && err.message ? err.message : fallback);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleLeerHoja = (event: React.FormEvent) => {
+    event.preventDefault();
+    resetLectura();
+    void run(async () => {
+      const data = await contratacionRequest<PlantillaLeida & { url: string; nombre: string }>('POST', {}, {
+        kind: 'contratacionHoja',
+        data: { projectId: Number(projectId), url: url.trim() },
+      });
+      setHoja({ url: data.url, nombre: data.nombre });
+      setPlantilla(data);
+    }, 'No fue posible leer la hoja.');
+  };
+
+  const handleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    setError('');
-    setPlantilla(null);
+    resetLectura();
     setFileName(file.name);
-    setIsBusy(true);
-    try {
-      setPlantilla(await leerPlantilla(await file.arrayBuffer()));
-    } catch {
-      setError('No fue posible leer el archivo. Verifica que sea un Excel (.xlsx).');
-    } finally {
-      setIsBusy(false);
-    }
+    void run(async () => {
+      try {
+        setPlantilla(await leerArchivo(await file.arrayBuffer()));
+      } catch {
+        throw new Error('No fue posible leer el archivo. Verifica que sea un Excel (.xlsx).');
+      }
+    }, '');
   };
 
-  const handleImport = async () => {
+  const enviar = (dryRun: boolean) => run(async () => {
     if (!plantilla) return;
-    setIsBusy(true);
-    setError('');
-    try {
-      const data = await contratacionRequest<{ created: number; skipped: string[] }>('POST', {}, {
-        kind: 'contratacionImport',
-        data: { projectId: Number(projectId), periodo, rows: plantilla.filas },
-      });
-      setResult(data);
-      await onImported(projectId);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible importar.');
-    } finally {
-      setIsBusy(false);
-    }
-  };
+    const data = await contratacionRequest<Plan>('POST', {}, {
+      kind: 'contratacionImport',
+      data: { projectId: Number(projectId), periodo, rows: plantilla.filas, dryRun },
+    });
+    setPlan(data);
+    if (dryRun) return;
+    setIsDone(true);
+    await onImported(projectId);
+  }, 'No fue posible importar.');
 
-  const puedeImportar = Boolean(plantilla && plantilla.filas.length > 0 && plantilla.errores.length === 0 && projectId && (conCuenta === 0 || periodo)) && !isBusy;
+  const conCuenta = plantilla?.filas.filter((f) => f.cuenta).length ?? 0;
+  const puedeRevisar = Boolean(plantilla && plantilla.filas.length > 0 && plantilla.errores.length === 0 && projectId && (conCuenta === 0 || periodo)) && !isBusy;
+  const sinCambios = Boolean(plan && plan.nuevas.length + plan.completadas.length + plan.cuentasNuevas + plan.cuentasCompletadas.length === 0);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true" aria-label="Importar personal desde Excel">
-      <div className="flex max-h-[90vh] w-full max-w-lg flex-col rounded-2xl bg-white shadow-xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" role="dialog" aria-modal="true" aria-label="Importar personal">
+      <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <FileSpreadsheet className="h-4 w-4 text-teal-700" /> Importar personal desde Excel
+            <FileSpreadsheet className="h-4 w-4 text-teal-700" /> Importar personal
           </h3>
           <button type="button" onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
         </div>
 
         <div className="space-y-4 overflow-y-auto p-5 text-xs">
-          {result ? (
-            <div className="space-y-2">
-              <p className="flex items-center gap-2 text-sm font-bold text-emerald-800"><CheckCircle2 className="h-4 w-4" /> {result.created} persona(s) importadas.</p>
-              {result.skipped.length > 0 && (
-                <p className="text-slate-600">{result.skipped.length} ya existían en el proyecto y no se modificaron: {result.skipped.join(', ')}.</p>
-              )}
-            </div>
-          ) : (
-            <>
+          {!isDone && (
+            <fieldset disabled={isBusy} className="space-y-4">
               <label className="block space-y-1">
                 <span className="font-semibold text-slate-700">Proyecto de destino</span>
-                <select value={projectId} onChange={(e) => setProjectId(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-2 outline-none focus:border-teal-600">
+                <select value={projectId} onChange={(e) => { setProjectId(e.target.value); resetLectura(); }} className={INPUT}>
                   <option value="">Elige un proyecto</option>
                   {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
                 </select>
               </label>
 
-              <label className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 px-4 py-5 font-semibold text-slate-600 hover:border-teal-500 hover:bg-teal-50/40 ${isBusy ? 'pointer-events-none opacity-50' : ''}`}>
-                <Upload className="h-4 w-4" />
-                <span className="truncate">{fileName || 'Elegir el archivo de seguimiento (.xlsx)'}</span>
-                <input type="file" accept=".xlsx,.xlsm" onChange={handleFile} className="sr-only" />
-              </label>
+              <div className="flex rounded-lg bg-slate-100 p-0.5" role="tablist" aria-label="Fuente">
+                {([['sheets', 'Google Sheets'], ['excel', 'Archivo Excel']] as [Fuente, string][]).map(([key, label]) => (
+                  <button key={key} type="button" role="tab" aria-selected={fuente === key} onClick={() => { setFuente(key); resetLectura(); }} className={`flex-1 rounded-md px-3 py-1.5 text-xs font-semibold ${fuente === key ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
+                ))}
+              </div>
+
+              {fuente === 'sheets' ? (
+                <form onSubmit={handleLeerHoja} className="space-y-1">
+                  <label htmlFor="contratacion-hoja-url" className="font-semibold text-slate-700">Enlace de Google Sheets</label>
+                  <div className="flex gap-2">
+                    <input id="contratacion-hoja-url" type="url" required value={url} onChange={(e) => { setUrl(e.target.value); resetLectura(); }} placeholder="https://docs.google.com/spreadsheets/d/…" className={INPUT} />
+                    <button type="submit" disabled={!projectId || !url.trim()} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                      <Link2 className="h-3.5 w-3.5" /> Leer hoja
+                    </button>
+                  </div>
+                  {hoja && hoja.url === url ? (
+                    <a href={hoja.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-teal-700 hover:underline">{hoja.nombre || 'Abrir hoja'} <ExternalLink className="h-3 w-3" /></a>
+                  ) : (
+                    <p className="text-slate-500">Debe estar compartida con la cuenta de Google conectada en Fuentes Drive. El enlace queda guardado para este proyecto.</p>
+                  )}
+                </form>
+              ) : (
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 px-4 py-5 font-semibold text-slate-600 hover:border-teal-500 hover:bg-teal-50/40">
+                  <Upload className="h-4 w-4" />
+                  <span className="truncate">{fileName || 'Elegir el archivo de seguimiento (.xlsx)'}</span>
+                  <input type="file" accept=".xlsx,.xlsm" onChange={handleFile} className="sr-only" />
+                </label>
+              )}
 
               {plantilla && (
                 <>
                   <p className="text-slate-700"><strong>{plantilla.filas.length}</strong> contratistas leídos, <strong>{conCuenta}</strong> con cuenta de cobro.</p>
                   {conCuenta > 0 && (
                     <label className="block space-y-1">
-                      <span className="font-semibold text-slate-700">Mes de las cuentas de cobro del archivo</span>
-                      <input type="month" value={periodo} onChange={(e) => setPeriodo(e.target.value)} className="w-full rounded-lg border border-slate-200 px-2.5 py-2 outline-none focus:border-teal-600" />
-                      <span className="block text-slate-500">La plantilla no trae el mes. Entrarán como cuenta No. 1 de cada persona.</span>
+                      <span className="font-semibold text-slate-700">Mes de las cuentas de cobro</span>
+                      <input type="month" value={periodo} onChange={(e) => { setPeriodo(e.target.value); setPlan(null); }} className={INPUT} />
+                      <span className="block text-slate-500">La plantilla no trae el mes. A quien no tenga cuenta en ese mes se le crea.</span>
                     </label>
                   )}
-                  {plantilla.errores.length > 0 && <MessageList tone="error" title="Corrige esto en el archivo y vuelve a elegirlo:" items={plantilla.errores} />}
+                  {plantilla.errores.length > 0 && <MessageList tone="error" title="Corrige esto en la hoja y vuelve a leerla:" items={plantilla.errores} />}
                   {plantilla.avisos.length > 0 && <MessageList tone="warning" title="Para revisar (se importa tal como viene):" items={plantilla.avisos} />}
                 </>
               )}
-            </>
+            </fieldset>
           )}
+
+          {plan && <PlanResumen plan={plan} isDone={isDone} sinCambios={sinCambios} periodo={periodo} />}
+          {isBusy && <p className="text-slate-500" role="status">Procesando…</p>}
           {error && <p className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-rose-700" role="alert">{error}</p>}
         </div>
 
         <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
-          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">{result ? 'Cerrar' : 'Cancelar'}</button>
-          {!result && (
-            <button type="button" onClick={handleImport} disabled={!puedeImportar} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">
-              {isBusy ? 'Procesando…' : `Importar${plantilla ? ` ${plantilla.filas.length}` : ''}`}
+          <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">{isDone ? 'Cerrar' : 'Cancelar'}</button>
+          {!isDone && (
+            <button type="button" onClick={() => void enviar(!plan)} disabled={!puedeRevisar || sinCambios} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">
+              {plan ? 'Confirmar importación' : 'Revisar cambios'}
             </button>
           )}
         </div>
@@ -125,9 +202,43 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
   );
 };
 
-const MessageList: React.FC<{ tone: 'error' | 'warning'; title: string; items: string[] }> = ({ tone, title, items }) => (
-  <div className={`rounded-lg border p-3 ${tone === 'error' ? 'border-rose-200 bg-rose-50 text-rose-800' : 'border-amber-200 bg-amber-50 text-amber-900'}`}>
-    <p className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5 shrink-0" /> {title}</p>
+const describir = (cambios: Cambio[]) => cambios.map((c) => `${c.nombre}: ${c.campos.join(', ')}.`);
+
+const PlanResumen: React.FC<{ plan: Plan; isDone: boolean; sinCambios: boolean; periodo: string }> = ({ plan, isDone, sinCambios, periodo }) => {
+  const mes = periodo ? ` de ${fmtPeriodo(periodo)}` : '';
+  return (
+    <section className="space-y-3" aria-label="Cambios de la importación">
+      <div className={`rounded-lg border p-3 ${isDone ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-teal-200 bg-teal-50/50 text-slate-800'}`}>
+        <p className="flex items-center gap-1.5 font-bold">
+          {isDone && <CheckCircle2 className="h-4 w-4" />}
+          {isDone ? 'Importación terminada' : sinCambios ? 'La app ya está al día con la hoja' : 'Esto es lo que se va a guardar'}
+        </p>
+        {!sinCambios && (
+          <ul className="mt-1.5 list-disc space-y-0.5 pl-5">
+            <li>{plan.nuevas.length} persona(s) nuevas</li>
+            <li>{plan.completadas.length} persona(s) existentes con datos por completar</li>
+            <li>{plan.cuentasNuevas} cuenta(s) nuevas{mes}</li>
+            <li>{plan.cuentasCompletadas.length} cuenta(s){mes} con datos por completar</li>
+          </ul>
+        )}
+      </div>
+      {plan.completadas.length > 0 && <MessageList tone="info" title="Datos de personas que se completan:" items={describir(plan.completadas)} />}
+      {plan.cuentasCompletadas.length > 0 && <MessageList tone="info" title="Datos de cuentas que se completan:" items={describir(plan.cuentasCompletadas)} />}
+      {plan.distintos.length > 0 && <MessageList tone="warning" title="La hoja dice otra cosa; se conserva lo que está en la app:" items={describir(plan.distintos)} />}
+      {plan.omitidas.length > 0 && <MessageList tone="warning" title="No se importan:" items={plan.omitidas} />}
+    </section>
+  );
+};
+
+const TONES = {
+  error: 'border-rose-200 bg-rose-50 text-rose-800',
+  warning: 'border-amber-200 bg-amber-50 text-amber-900',
+  info: 'border-slate-200 bg-slate-50 text-slate-700',
+};
+
+const MessageList: React.FC<{ tone: keyof typeof TONES; title: string; items: string[] }> = ({ tone, title, items }) => (
+  <div className={`rounded-lg border p-3 ${TONES[tone]}`}>
+    <p className="flex items-center gap-1.5 font-semibold">{tone !== 'info' && <AlertTriangle className="h-3.5 w-3.5 shrink-0" />} {title}</p>
     <ul className="mt-1.5 max-h-40 list-disc space-y-1 overflow-y-auto pl-5">
       {items.map((item) => <li key={item}>{item}</li>)}
     </ul>

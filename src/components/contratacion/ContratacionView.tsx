@@ -186,7 +186,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           <button type="button" onClick={handleExport} disabled={all.length === 0} className={secondary}><FileSpreadsheet className="h-3.5 w-3.5" /> Exportar</button>
           {editable && (
             <>
-              <button type="button" onClick={() => setIsImportOpen(true)} className={secondary}><Upload className="h-3.5 w-3.5" /> Importar Excel</button>
+              <button type="button" onClick={() => setIsImportOpen(true)} className={secondary}><Upload className="h-3.5 w-3.5" /> Importar</button>
               <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={all.length === 0} className={secondary}><CalendarPlus className="h-3.5 w-3.5" /> Abrir cuentas del mes</button>
               <button type="button" onClick={() => setDrawer({ id: null })} className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800"><Plus className="h-3.5 w-3.5" /> Nuevo contratista</button>
             </>
@@ -258,7 +258,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
         {contratistas === null && !error && <div className="p-10"><div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-teal-600" /></div>}
         {contratistas !== null && visible.length === 0 && (
           <p className="p-10 text-center text-xs text-slate-500">
-            {all.length === 0 ? 'Este proyecto aún no tiene personal. Impórtalo desde la plantilla de Excel o agrégalo a mano.' : 'Nadie coincide con los filtros.'}
+            {all.length === 0 ? 'Este proyecto aún no tiene personal. Impórtalo desde Google Sheets o Excel, o agrégalo a mano.' : 'Nadie coincide con los filtros.'}
           </p>
         )}
 

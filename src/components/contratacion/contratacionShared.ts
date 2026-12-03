@@ -1,18 +1,7 @@
-// Tipos y utilidades de Contratación. Las opciones son las mismas listas
-// desplegables de la plantilla de Excel (y de los CHECK de la migración 060).
+// Tipos y utilidades de Contratación. Las opciones y columnas de la plantilla
+// viven en server/contratacion-plantilla.ts.
 
-export const DOCUMENTOS_OPCIONES = ['Sí', 'No', 'Pendiente'] as const;
-
-export const ESTADOS_CUENTA = [
-  'Pendiente por radicar',
-  'Recibida',
-  'En revisión',
-  'Devuelta con observaciones',
-  'Corregida / recibida de nuevo',
-  'Aprobada',
-  'Enviada a pago',
-  'Pagada',
-] as const;
+export { DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, normalizeText } from '../../../server/contratacion-plantilla';
 
 export interface CuentaCobro {
   id: string;
@@ -108,10 +97,6 @@ export function fmtMoney(value: number | null): string {
 
 export function fullName(c: { nombres: string; apellidos: string }): string {
   return `${c.nombres} ${c.apellidos}`.trim();
-}
-
-export function normalizeText(value: unknown): string {
-  return String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
 
 // La cuenta que se muestra en la tabla: la del mes elegido o, sin mes, la
