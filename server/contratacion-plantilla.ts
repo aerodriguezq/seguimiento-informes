@@ -186,3 +186,38 @@ function honorariosAtipicos(filas: FilaImportada[]): string[] {
   });
   return avisos;
 }
+
+// Campos obligatorios de una cuenta de cobro según su estado. Lo exige el
+// backend al crear o editar una cuenta en la app; lo importado se guarda como
+// viene y la pantalla muestra qué le falta.
+export type CampoCuenta = 'fechaRecepcion' | 'fechaDevolucion' | 'motivoDevolucion' | 'fechaRecepcionCorregida' | 'fechaAprobacion' | 'fechaEnvioPago';
+
+export const CAMPO_CUENTA_LABEL: Record<CampoCuenta, string> = {
+  fechaRecepcion: 'Fecha de recepción',
+  fechaDevolucion: 'Fecha de devolución',
+  motivoDevolucion: 'Motivo de devolución',
+  fechaRecepcionCorregida: 'Fecha de recepción corregida',
+  fechaAprobacion: 'Fecha de aprobación',
+  fechaEnvioPago: 'Fecha de envío a pago',
+};
+
+const DEVOLUCION: CampoCuenta[] = ['fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida'];
+
+export function camposRequeridos(cuenta: { estado: string } & Partial<Record<CampoCuenta, string | null>>): CampoCuenta[] {
+  // Si la cuenta tuvo devolución, para seguir adelante debe quedar completa.
+  const conDevolucion = DEVOLUCION.some((campo) => cuenta[campo]) ? DEVOLUCION : [];
+  switch (cuenta.estado) {
+    case 'Recibida': return ['fechaRecepcion'];
+    case 'En revisión': return ['fechaRecepcion', ...conDevolucion];
+    case 'Devuelta con observaciones': return ['fechaRecepcion', 'fechaDevolucion', 'motivoDevolucion'];
+    case 'Corregida / recibida de nuevo': return ['fechaRecepcion', ...DEVOLUCION];
+    case 'Aprobada': return ['fechaRecepcion', ...conDevolucion, 'fechaAprobacion'];
+    case 'Enviada a pago':
+    case 'Pagada': return ['fechaRecepcion', ...conDevolucion, 'fechaAprobacion', 'fechaEnvioPago'];
+    default: return [];
+  }
+}
+
+export function camposFaltantes(cuenta: { estado: string } & Partial<Record<CampoCuenta, string | null>>): CampoCuenta[] {
+  return camposRequeridos(cuenta).filter((campo) => !String(cuenta[campo] ?? '').trim());
+}

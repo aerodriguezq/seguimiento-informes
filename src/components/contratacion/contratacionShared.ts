@@ -1,7 +1,10 @@
 // Tipos y utilidades de Contratación. Las opciones y columnas de la plantilla
 // viven en server/contratacion-plantilla.ts.
 
-export { DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, normalizeText } from '../../../server/contratacion-plantilla';
+export {
+  CAMPO_CUENTA_LABEL, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, camposRequeridos, normalizeText,
+} from '../../../server/contratacion-plantilla';
+export type { CampoCuenta } from '../../../server/contratacion-plantilla';
 
 export interface CuentaCobro {
   id: string;
@@ -73,7 +76,7 @@ export function todayIso(): string {
 
 // Al cambiar de estado se propone la fecha de hoy en la columna que
 // corresponde, solo si estaba vacía -- nunca pisa una fecha ya registrada.
-export function cambioDeEstado(cuenta: Pick<CuentaCobro, FechaCuenta>, estado: string): Partial<CuentaCobro> {
+export function cambioDeEstado(cuenta: { [K in FechaCuenta]: string | null }, estado: string): Partial<CuentaCobro> {
   const campo = FECHA_POR_ESTADO[estado];
   return campo && !cuenta[campo] ? { estado, [campo]: todayIso() } : { estado };
 }

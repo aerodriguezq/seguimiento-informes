@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, FileSpreadsheet, Plus, Search, Upload, UserCheck } from 'lucide-react';
+import { CalendarPlus, Eye, FileSpreadsheet, Pencil, Plus, Receipt, Search, Trash2, Upload, UserCheck } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import {
   Contratista, CuentaCobro, RegresoGoogle, DOCUMENTOS_OPCIONES, DOCUMENTOS_STYLE, ESTADOS_CUENTA, ESTADO_STYLE,
-  cambioDeEstado, contratacionRequest, cuentaVisible, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
+  cambioDeEstado, camposFaltantes, contratacionRequest, cuentaVisible, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
 } from './contratacionShared';
 import { exportarExcel } from './contratacionExcel';
-import { ContratistaDrawer, CuentaDraft } from './ContratistaDrawer';
+import { ContratistaDrawer, CuentaDraft, FichaTab } from './ContratistaDrawer';
 import { ImportContratacionModal } from './ImportContratacionModal';
 
 interface ContratacionViewProps {
@@ -40,7 +40,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [estado, setEstado] = useState('');
   const [periodo, setPeriodo] = useState(''); // '' = la más reciente de cada persona
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [drawer, setDrawer] = useState<{ id: string | null; cuenta?: CuentaDraft } | null>(null);
+  const [drawer, setDrawer] = useState<{ id: string | null; tab?: FichaTab; cuenta?: CuentaDraft; notice?: string } | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [generatePeriodo, setGeneratePeriodo] = useState(todayIso().slice(0, 7));
@@ -116,12 +116,34 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
 
   const handleEstado = (c: Contratista, cuenta: CuentaCobro, next: string) => {
     const change = cambioDeEstado(cuenta, next);
-    // Una devolución necesita su motivo: se abre la ficha para escribirlo.
-    if (next === 'Devuelta con observaciones') {
-      setDrawer({ id: c.id, cuenta: { id: cuenta.id, form: change as CuentaDraft['form'] } });
+    // Si al nuevo estado le faltan campos obligatorios, se abre la línea de
+    // tiempo para completarlos antes de guardar.
+    const [falta] = camposFaltantes({ ...cuenta, ...change });
+    if (falta) {
+      setDrawer({ id: c.id, cuenta: { id: cuenta.id, form: change as CuentaDraft['form'], foco: falta } });
       return;
     }
     void quickSave(cuenta.id, { kind: 'contratacionCuenta', id: Number(cuenta.id), data: change });
+  };
+
+  // Devuelve si se eliminó, para que la ficha sepa si seguir abierta.
+  const handleDelete = async (c: Contratista): Promise<boolean> => {
+    if (!window.confirm(`¿Eliminar a ${fullName(c)} y sus ${c.cuentas.length} cuenta(s) de cobro? Esta acción no se puede deshacer.`)) return false;
+    setSavingId(c.id);
+    setError('');
+    setNotice('');
+    try {
+      await contratacionRequest('DELETE', { kind: 'contratista', id: c.id });
+      setDrawer(null);
+      await load();
+      setNotice(`Se eliminó a ${fullName(c)}.`);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No fue posible eliminar a la persona.');
+      return false;
+    } finally {
+      setSavingId(null);
+    }
   };
 
   const handleGenerate = async (event: React.FormEvent) => {
@@ -269,7 +291,8 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
             <table className="w-full border-collapse">
               <thead className="sticky top-0 z-20 bg-slate-50">
                 <tr className="border-b border-slate-200">
-                  <th className={`${TH} sticky left-0 bg-slate-50`}>Contratista</th>
+                  <th className={`${TH} bg-slate-50 sm:sticky sm:left-0`}>Contratista</th>
+                  <th className={TH}>Acciones</th>
                   <th className={TH}>Cargo / municipio</th>
                   {tab === 'contratacion' ? (
                     <>
@@ -289,9 +312,20 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                   const cuenta = cuentaVisible(c, periodo);
                   return (
                     <tr key={c.id} className="group border-b border-slate-100 hover:bg-slate-50">
-                      <td className={`${TD} sticky left-0 z-10 min-w-48 bg-white group-hover:bg-slate-50`}>
+                      <td className={`${TD} min-w-48 bg-white group-hover:bg-slate-50 sm:sticky sm:left-0 sm:z-10`}>
                         <button type="button" onClick={() => setDrawer({ id: c.id })} className="text-left font-semibold text-slate-900 hover:text-teal-700 hover:underline">{fullName(c)}</button>
                         <p className="text-[11px] text-slate-500">No. {c.numero} · {c.cedula ? `C.C. ${c.cedula}` : 'Sin cédula'}</p>
+                      </td>
+                      <td className={`${TD} whitespace-nowrap`}>
+                        <div className="flex items-center gap-1">
+                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'datos' })} aria-label={`${editable ? 'Editar' : 'Ver'} a ${fullName(c)}`} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-teal-500 hover:text-teal-800">
+                            {editable ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />} <span className="text-[11px]">{editable ? 'Editar' : 'Ver'}</span>
+                          </button>
+                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'cuentas' })} title="Cuentas de cobro" aria-label={`Cuentas de cobro de ${fullName(c)}`} className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:border-teal-500 hover:text-teal-800"><Receipt className="h-3 w-3" /></button>
+                          {editable && (
+                            <button type="button" onClick={() => void handleDelete(c)} disabled={savingId !== null} title="Eliminar" aria-label={`Eliminar a ${fullName(c)}`} className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-rose-300 hover:text-rose-600 disabled:opacity-50"><Trash2 className="h-3 w-3" /></button>
+                          )}
+                        </div>
                       </td>
                       <td className={`${TD} min-w-44`}>{c.cargo || '—'}<p className="text-[11px] text-slate-500">{c.municipio || '—'}</p></td>
                       {tab === 'contratacion' ? (
@@ -314,6 +348,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           <td className={`${TD} whitespace-nowrap`}>No. {cuenta.numero}<p className="text-[11px] text-slate-500">{fmtPeriodo(cuenta.periodo)}</p></td>
                           <td className={TD}>
                             <PillSelect label={`Estado de la cuenta de ${fullName(c)}`} value={cuenta.estado} options={ESTADOS_CUENTA} style={ESTADO_STYLE} disabled={!editable || savingId !== null} onChange={(next) => handleEstado(c, cuenta, next)} />
+                            <Faltantes cuenta={cuenta} onOpen={() => setDrawer({ id: c.id, tab: 'cuentas' })} />
                           </td>
                           <td className={TD}>{fmtDate(cuenta.fechaRecepcion)}</td>
                           <td className={TD}>{fmtDate(cuenta.fechaDevolucion)}</td>
@@ -346,8 +381,12 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           canEdit={editable}
           cargos={cargos}
           municipios={municipios}
+          initialTab={drawer.tab}
           initialCuenta={drawer.cuenta}
+          initialNotice={drawer.notice}
           onClose={() => setDrawer(null)}
+          onCreated={(id) => setDrawer({ id, tab: 'cuentas', notice: 'Contratista creado. Ya puedes agregar sus cuentas de cobro.' })}
+          onDelete={handleDelete}
           onChanged={load}
         />
       )}
@@ -371,6 +410,12 @@ const PillSelect: React.FC<{
     {options.map((o) => <option key={o} value={o} className="bg-white text-slate-800">{o}</option>)}
   </select>
 );
+
+const Faltantes: React.FC<{ cuenta: CuentaCobro; onOpen: () => void }> = ({ cuenta, onOpen }) => {
+  const total = camposFaltantes(cuenta).length;
+  if (total === 0) return null;
+  return <button type="button" onClick={onOpen} className="mt-1 block text-amber-700 hover:underline"><span className="text-[11px] font-semibold">{total === 1 ? 'Falta 1 dato' : `Faltan ${total} datos`}</span></button>;
+};
 
 const Clamp: React.FC<{ text: string }> = ({ text }) =>
   text ? <p className="line-clamp-2 min-w-48 max-w-72" title={text}>{text}</p> : <>—</>;

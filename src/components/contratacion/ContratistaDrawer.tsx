@@ -1,12 +1,9 @@
 import React, { useState } from 'react';
-import { Pencil, Plus, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Plus, Trash2, X } from 'lucide-react';
 import { CurrencyInput } from '../common/CurrencyInput';
-import {
-  Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, ESTADO_STYLE,
-  cambioDeEstado, contratacionRequest, fmtDate, fmtPeriodo, fullName, todayIso,
-} from './contratacionShared';
-
-const INPUT = 'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-teal-600 disabled:bg-slate-50 disabled:text-slate-500';
+import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
+import { DateInput, Field, INPUT } from './contratacionFields';
+import { Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, contratacionRequest, fmtPeriodo, fullName, todayIso } from './contratacionShared';
 
 const EMPTY_PERSONA = {
   nombres: '', apellidos: '', cedula: '', celular: '', celular2: '', cargo: '', municipio: '', honorarios: '',
@@ -15,17 +12,13 @@ const EMPTY_PERSONA = {
 };
 type PersonaForm = typeof EMPTY_PERSONA;
 
-const EMPTY_CUENTA = {
-  periodo: '', estado: 'Pendiente por radicar', fechaRecepcion: '', fechaDevolucion: '', motivoDevolucion: '',
-  fechaRecepcionCorregida: '', fechaAprobacion: '', fechaEnvioPago: '', observaciones: '',
-};
-type CuentaForm = typeof EMPTY_CUENTA;
-
 function pickForm<T extends Record<string, string>>(empty: T, source: object): T {
   return Object.fromEntries(Object.keys(empty).map((key) => [key, String((source as any)[key] ?? '')])) as T;
 }
 
-export interface CuentaDraft { id: string | null; form: Partial<CuentaForm> }
+export type FichaTab = 'datos' | 'contratacion' | 'cuentas';
+
+export interface CuentaDraft { id: string | null; form: Partial<CuentaForm>; foco?: string }
 
 interface ContratistaDrawerProps {
   contratista: Contratista | null; // null = persona nueva
@@ -33,22 +26,29 @@ interface ContratistaDrawerProps {
   canEdit: boolean;
   cargos: string[];
   municipios: string[];
+  initialTab?: FichaTab;
   initialCuenta?: CuentaDraft; // abre directo una cuenta en edición
+  initialNotice?: string;
   onClose: () => void;
+  onCreated: (id: string) => void;
+  onDelete: (contratista: Contratista) => Promise<boolean>;
   onChanged: () => Promise<void>;
 }
 
 export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
-  contratista, projectId, canEdit, cargos, municipios, initialCuenta, onClose, onChanged,
+  contratista, projectId, canEdit, cargos, municipios, initialTab, initialCuenta, initialNotice, onClose, onCreated, onDelete, onChanged,
 }) => {
   const [form, setForm] = useState<PersonaForm>(contratista ? pickForm(EMPTY_PERSONA, contratista) : EMPTY_PERSONA);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState(initialNotice ?? '');
+  const [tab, setTab] = useState<FichaTab>(initialCuenta ? 'cuentas' : initialTab ?? 'datos');
   const [editing, setEditing] = useState<CuentaDraft | null>(initialCuenta ?? null);
 
   const set = (key: keyof PersonaForm) => (value: string) => {
     setIsDirty(true);
+    setNotice('');
     setForm((prev) => ({ ...prev, [key]: value }));
   };
 
@@ -60,6 +60,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   const run = async (action: () => Promise<unknown>) => {
     setIsSaving(true);
     setError('');
+    setNotice('');
     try {
       await action();
       return true;
@@ -73,25 +74,32 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
+    if (!form.nombres.trim()) {
+      setTab('datos');
+      setError('Los nombres son obligatorios.');
+      return;
+    }
     const data = { ...form, honorarios: form.honorarios === '' ? null : Number(form.honorarios) };
+    let createdId = '';
     const saved = await run(async () => {
-      await (contratista
-        ? contratacionRequest('PATCH', {}, { kind: 'contratista', id: Number(contratista.id), data })
-        : contratacionRequest('POST', {}, { kind: 'contratista', data: { ...data, projectId: Number(projectId) } }));
+      if (contratista) {
+        await contratacionRequest('PATCH', {}, { kind: 'contratista', id: Number(contratista.id), data });
+      } else {
+        const created = await contratacionRequest<{ id: string }>('POST', {}, { kind: 'contratista', data: { ...data, projectId: Number(projectId) } });
+        createdId = created.id;
+      }
       await onChanged();
     });
     if (!saved) return;
     setIsDirty(false);
-    if (!editing) onClose();
+    setNotice('Datos guardados.');
+    if (createdId) onCreated(createdId);
   };
 
   const handleDelete = async () => {
-    if (!contratista || !window.confirm(`¿Eliminar a ${fullName(contratista)} y sus ${contratista.cuentas.length} cuenta(s) de cobro? Esta acción no se puede deshacer.`)) return;
-    const deleted = await run(async () => {
-      await contratacionRequest('DELETE', { kind: 'contratista', id: contratista.id });
-      await onChanged();
-    });
-    if (deleted) onClose();
+    if (!contratista) return;
+    setIsSaving(true);
+    if (!(await onDelete(contratista))) setIsSaving(false);
   };
 
   const handleSaveCuenta = async (id: string | null, cuenta: CuentaForm) => {
@@ -102,15 +110,18 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
         : contratacionRequest('POST', {}, { kind: 'contratacionCuenta', data: { ...cuenta, contratistaId: Number(contratista.id) } }));
       await onChanged();
     });
-    if (saved) setEditing(null);
+    if (!saved) return;
+    setEditing(null);
+    setNotice('Cuenta de cobro guardada.');
   };
 
   const handleDeleteCuenta = async (cuenta: CuentaCobro) => {
     if (!window.confirm(`¿Eliminar la cuenta de ${fmtPeriodo(cuenta.periodo)}? Esta acción no se puede deshacer.`)) return;
-    await run(async () => {
+    const deleted = await run(async () => {
       await contratacionRequest('DELETE', { kind: 'contratacionCuenta', id: cuenta.id });
       await onChanged();
     });
+    if (deleted) setNotice('Cuenta de cobro eliminada.');
   };
 
   return (
@@ -127,12 +138,24 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           <button type="button" onClick={handleClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
         </div>
 
-        <div className="flex-1 space-y-6 overflow-y-auto p-5">
+        <div className="flex gap-1 overflow-x-auto border-b border-slate-100 px-4 pt-2" role="tablist" aria-label="Información de la persona">
+          {([
+            ['datos', 'Datos personales'],
+            ['contratacion', 'Proceso de contratación'],
+            ...(contratista ? [['cuentas', `Cuentas de cobro (${contratista.cuentas.length})`]] : []),
+          ] as [FichaTab, string][]).map(([key, label]) => (
+            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`whitespace-nowrap border-b-2 px-3 py-2 text-xs font-semibold ${tab === key ? 'border-teal-700 text-teal-800' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
+          ))}
+        </div>
+
+        <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {notice && <p className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800" role="status"><CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> {notice}</p>}
           {error && <p className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700" role="alert">{error}</p>}
 
-          <form id="contratista-form" onSubmit={handleSave} className="space-y-6">
-            <fieldset disabled={!canEdit || isSaving} className="space-y-6">
-              <Section title="Datos del contratista">
+          {/* Las pestañas se ocultan, no se desmontan: cambiar de pestaña no pierde lo escrito. */}
+          <form id="contratista-form" onSubmit={handleSave} noValidate className={tab === 'cuentas' ? 'hidden' : ''}>
+            <fieldset disabled={!canEdit || isSaving}>
+              <Section title="Datos del contratista" hidden={tab !== 'datos'}>
                 <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Apellidos"><input value={form.apellidos} onChange={(e) => set('apellidos')(e.target.value)} className={INPUT} /></Field>
                 <Field label="No. de cédula"><input inputMode="numeric" value={form.cedula} onChange={(e) => set('cedula')(e.target.value)} className={INPUT} /></Field>
@@ -151,7 +174,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 </Field>
               </Section>
 
-              <Section title="Proceso de contratación">
+              <Section title="Proceso de contratación" hidden={tab !== 'contratacion'}>
                 <Field label="Solicitud de documentos al personal"><DateInput value={form.fechaSolicitudDocumentos} onChange={set('fechaSolicitudDocumentos')} /></Field>
                 <Field label="Documentos completos">
                   <select value={form.documentosCompletos} onChange={(e) => set('documentosCompletos')(e.target.value)} className={INPUT}>
@@ -170,13 +193,13 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           </form>
 
           {contratista && (
-            <section className="space-y-2.5">
+            <section className={`space-y-2.5 ${tab === 'cuentas' ? '' : 'hidden'}`}>
               <div className="flex items-center justify-between">
                 <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Cuentas de cobro</h4>
                 {canEdit && !editing && (
                   <button
                     type="button"
-                    onClick={() => setEditing({ id: null, form: { periodo: todayIso().slice(0, 7) } })}
+                    onClick={() => { setNotice(''); setEditing({ id: null, form: { periodo: todayIso().slice(0, 7) } }); }}
                     className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
                   >
                     <Plus className="h-3 w-3" /> Agregar cuenta
@@ -185,44 +208,29 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
               </div>
 
               {editing && !editing.id && (
-                <CuentaEditor initial={{ ...EMPTY_CUENTA, ...editing.form }} isSaving={isSaving} onCancel={() => setEditing(null)} onSave={(cuenta) => handleSaveCuenta(null, cuenta)} />
+                <CuentaEditor initial={{ ...EMPTY_CUENTA, ...editing.form }} foco="" isSaving={isSaving} onCancel={() => setEditing(null)} onSave={(cuenta) => handleSaveCuenta(null, cuenta)} />
               )}
               {contratista.cuentas.length === 0 && !editing && <p className="text-xs text-slate-500">Aún no tiene cuentas de cobro.</p>}
 
-              {contratista.cuentas.map((cuenta) => (
+              {contratista.cuentas.map((cuenta, i) => (
                 editing?.id === cuenta.id ? (
                   <CuentaEditor
                     key={cuenta.id}
                     initial={{ ...pickForm(EMPTY_CUENTA, cuenta), ...editing.form }}
+                    foco={editing.foco ?? ''}
                     isSaving={isSaving}
                     onCancel={() => setEditing(null)}
                     onSave={(next) => handleSaveCuenta(cuenta.id, next)}
                   />
                 ) : (
-                  <article key={cuenta.id} className="rounded-xl border border-slate-200 p-3 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-bold text-slate-900">No. {cuenta.numero} · {fmtPeriodo(cuenta.periodo)}</p>
-                      <div className="flex items-center gap-2">
-                        <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${ESTADO_STYLE[cuenta.estado]}`}>{cuenta.estado}</span>
-                        {canEdit && !editing && (
-                          <>
-                            <button type="button" onClick={() => setEditing({ id: cuenta.id, form: {} })} aria-label={`Editar cuenta de ${fmtPeriodo(cuenta.periodo)}`} className="text-slate-400 hover:text-teal-700"><Pencil className="h-3.5 w-3.5" /></button>
-                            <button type="button" onClick={() => handleDeleteCuenta(cuenta)} disabled={isSaving} aria-label={`Eliminar cuenta de ${fmtPeriodo(cuenta.periodo)}`} className="text-slate-400 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                    <dl className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3">
-                      {([
-                        ['Recepción', cuenta.fechaRecepcion], ['Devolución', cuenta.fechaDevolucion], ['Recibida corregida', cuenta.fechaRecepcionCorregida],
-                        ['Aprobación', cuenta.fechaAprobacion], ['Envío a pago', cuenta.fechaEnvioPago],
-                      ] as [string, string | null][]).map(([label, value]) => (
-                        <div key={label}><dt className="text-[10px] text-slate-500">{label}</dt><dd className="text-slate-800">{fmtDate(value)}</dd></div>
-                      ))}
-                    </dl>
-                    {cuenta.motivoDevolucion && <p className="mt-2 text-rose-700"><strong>Motivo de devolución:</strong> {cuenta.motivoDevolucion}</p>}
-                    {cuenta.observaciones && <p className="mt-2 text-slate-600"><strong>Observaciones:</strong> {cuenta.observaciones}</p>}
-                  </article>
+                  <CuentaTimeline
+                    key={cuenta.id}
+                    cuenta={cuenta}
+                    canEdit={canEdit && !editing && !isSaving}
+                    defaultOpen={i === 0}
+                    onEdit={(next, foco) => { setNotice(''); setEditing({ id: cuenta.id, form: next, foco }); }}
+                    onDelete={() => void handleDeleteCuenta(cuenta)}
+                  />
                 )
               ))}
             </section>
@@ -238,7 +246,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
             ) : <span />}
             <div className="flex gap-2">
               <button type="button" onClick={handleClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cerrar</button>
-              <button type="submit" form="contratista-form" disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">
+              <button type="submit" form="contratista-form" hidden={tab === 'cuentas' && !isDirty} disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">
                 {contratista ? 'Guardar datos' : 'Crear contratista'}
               </button>
             </div>
@@ -249,60 +257,9 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   );
 };
 
-const CuentaEditor: React.FC<{ initial: CuentaForm; isSaving: boolean; onCancel: () => void; onSave: (cuenta: CuentaForm) => void }> = ({ initial, isSaving, onCancel, onSave }) => {
-  const [form, setForm] = useState<CuentaForm>(initial);
-  const set = (key: keyof CuentaForm) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
-
-  return (
-    <form
-      onSubmit={(e) => { e.preventDefault(); onSave(form); }}
-      className="rounded-xl border border-teal-200 bg-teal-50/30 p-3"
-    >
-      <fieldset disabled={isSaving} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
-        <Field label="Estado de la cuenta">
-          <select
-            value={form.estado}
-            onChange={(e) => setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, e.target.value) as Partial<CuentaForm>) }))}
-            className={INPUT}
-          >
-            {ESTADOS_CUENTA.map((o) => <option key={o}>{o}</option>)}
-          </select>
-        </Field>
-        <Field label="Recepción de la cuenta"><DateInput value={form.fechaRecepcion} onChange={set('fechaRecepcion')} /></Field>
-        <Field label="Devolución con observaciones"><DateInput value={form.fechaDevolucion} onChange={set('fechaDevolucion')} /></Field>
-        <Field label="Observaciones / motivo de devolución" wide>
-          <textarea rows={2} value={form.motivoDevolucion} onChange={(e) => set('motivoDevolucion')(e.target.value)} className={INPUT} />
-        </Field>
-        <Field label="Recepción de la cuenta corregida"><DateInput value={form.fechaRecepcionCorregida} onChange={set('fechaRecepcionCorregida')} /></Field>
-        <Field label="Aprobación"><DateInput value={form.fechaAprobacion} onChange={set('fechaAprobacion')} /></Field>
-        <Field label="Envío a pago"><DateInput value={form.fechaEnvioPago} onChange={set('fechaEnvioPago')} /></Field>
-        <Field label="Observaciones cuenta de cobro" wide>
-          <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
-        </Field>
-      </fieldset>
-      <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
-        <button type="submit" disabled={isSaving} className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">Guardar cuenta</button>
-      </div>
-    </form>
-  );
-};
-
-const Section: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
-  <section className="space-y-2.5">
+const Section: React.FC<{ title: string; hidden: boolean; children: React.ReactNode }> = ({ title, hidden, children }) => (
+  <section className={hidden ? 'hidden' : 'space-y-2.5'}>
     <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{title}</h4>
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{children}</div>
   </section>
-);
-
-const Field: React.FC<{ label: string; wide?: boolean; children: React.ReactNode }> = ({ label, wide, children }) => (
-  <label className={`block space-y-1 ${wide ? 'sm:col-span-2' : ''}`}>
-    <span className="text-[11px] font-semibold text-slate-600">{label}</span>
-    {children}
-  </label>
-);
-
-const DateInput: React.FC<{ value: string; onChange: (value: string) => void }> = ({ value, onChange }) => (
-  <input type="date" min="2000-01-01" max="2100-12-31" value={value} onChange={(e) => onChange(e.target.value)} className={INPUT} />
 );
