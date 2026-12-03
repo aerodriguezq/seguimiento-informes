@@ -1,5 +1,5 @@
 import React from 'react';
-import { MapPin, FileBarChart2, Settings, LogOut, ArrowRight } from 'lucide-react';
+import { MapPin, FileBarChart2, Settings, LogOut, ArrowRight, UserCheck } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 
 // Pasa por el puente de sesión (api/auth/google/[action].ts, acción
@@ -14,10 +14,13 @@ const GEO_CAMPO_URL = `/api/auth/google/sso-geocampo?return=${encodeURIComponent
 // Informes (otro diseño, otra navegación), aunque la navegación hacia ahí
 // sea en la misma pestaña, igual que "Informes" y "Geo-Campo".
 const CONFIGURACION_URL = '/configuracion';
+const CONTRATACION_URL = '/contratacion';
 
 interface HomeHubViewProps {
   onEnterReports: () => void;
   canOpenSettings: boolean;
+  // Maneja datos personales: sin el permiso, la tarjeta ni se muestra.
+  canOpenContratacion: boolean;
   onLogout: () => void;
 }
 
@@ -28,7 +31,7 @@ interface HomeHubViewProps {
 // Informes y la de GeoCampo), "Geo-Campo" a su sistema externo. Para volver
 // a esta pantalla: desde Informes o Configuración, el botón "Inicio"; desde
 // GeoCampo, su propio botón "Inicio".
-export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpenSettings, onLogout }) => {
+export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpenSettings, canOpenContratacion, onLogout }) => {
   const { user } = useAuth();
 
   return (
@@ -54,7 +57,7 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpe
       </header>
 
       <div className="flex-1 flex items-center justify-center px-6 py-10">
-        <div className="w-full max-w-5xl grid grid-cols-1 sm:grid-cols-3 gap-5">
+        <div className={`w-full grid grid-cols-1 gap-5 ${canOpenContratacion ? 'max-w-6xl sm:grid-cols-2 lg:grid-cols-4' : 'max-w-5xl sm:grid-cols-3'}`}>
           <a
             href={GEO_CAMPO_URL}
             className="group text-left bg-white rounded-2xl border border-slate-200 p-6 hover:border-emerald-400 hover:shadow-lg transition-all flex flex-col"
@@ -83,6 +86,22 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpe
               Entrar <ArrowRight className="h-3.5 w-3.5" />
             </span>
           </button>
+
+          {canOpenContratacion && (
+            <a
+              href={CONTRATACION_URL}
+              className="group text-left bg-white rounded-2xl border border-slate-200 p-6 hover:border-amber-400 hover:shadow-lg transition-all flex flex-col"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-50 text-amber-700 group-hover:bg-amber-100">
+                <UserCheck className="h-6 w-6" />
+              </div>
+              <h3 className="mt-4 text-base font-bold text-slate-900">Contratación</h3>
+              <p className="mt-1 text-xs text-slate-500 flex-1">Personal contratado y cuentas de cobro por proyecto.</p>
+              <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-amber-700">
+                Entrar <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </a>
+          )}
 
           {canOpenSettings ? (
             <a
