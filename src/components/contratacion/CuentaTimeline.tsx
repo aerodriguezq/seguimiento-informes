@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
 import {
-  CampoCuenta, CAMPO_CUENTA_LABEL, CuentaCobro, ESTADOS_CUENTA, ESTADO_STYLE,
-  cambioDeEstado, camposFaltantes, camposRequeridos, fmtDate, fmtPeriodo,
+  CampoCuenta, CAMPO_CUENTA_LABEL, Contratista, CuentaCobro, ESTADOS_CUENTA,
+  cambioDeEstado, camposFaltantes, camposRequeridos, fmtDate, fmtMoney, fmtPeriodo, fullName,
 } from './contratacionShared';
 import { DateInput, Field, INPUT } from './contratacionFields';
 
@@ -47,23 +47,76 @@ function situacionDe(paso: Paso, c: Datos, faltan: CampoCuenta[]): Situacion {
 }
 
 const PUNTO: Record<Situacion, string> = {
-  hecho: 'border-emerald-500 bg-emerald-500 text-white',
-  actual: 'border-blue-600 bg-blue-600 text-white ring-4 ring-blue-100',
-  falta: 'border-amber-500 bg-amber-50 text-amber-700',
-  pendiente: 'border-slate-300 bg-white text-transparent',
+  hecho: 'bg-[#1e90ff] text-white',
+  actual: 'bg-[#1e90ff] text-white ring-4 ring-[#1e90ff]/20',
+  falta: 'bg-amber-500 text-white',
+  pendiente: 'bg-[#808080] text-transparent',
 };
 
-const PasoLinea: React.FC<{ paso: Paso; situacion: Situacion; isLast: boolean; onClick?: () => void; children: React.ReactNode }> = ({ paso, situacion, isLast, onClick, children }) => (
-  <li onClick={onClick} className={`relative flex gap-3 pb-4 last:pb-0 ${onClick ? 'cursor-pointer hover:bg-blue-50/60' : ''}`} data-paso={paso.estado} data-situacion={situacion}>
-    {!isLast && <span aria-hidden="true" className={`absolute left-[9px] top-5 bottom-0 w-0.5 ${situacion === 'hecho' || situacion === 'actual' ? 'bg-emerald-300' : 'bg-slate-200'}`} />}
-    <span aria-hidden="true" className={`relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${PUNTO[situacion]}`}>
-      {situacion === 'falta' ? <AlertTriangle className="h-2.5 w-2.5" /> : <Check className="h-2.5 w-2.5" />}
-    </span>
-    <div className="min-w-0 flex-1">{children}</div>
-  </li>
+const TEXTO: Record<Situacion, string> = { hecho: 'text-[#1a7fe0]', actual: 'text-[#1a7fe0]', falta: 'text-amber-700', pendiente: 'text-[#6b6b6b]' };
+
+interface LineaPasosProps {
+  datos: Datos;
+  faltan: CampoCuenta[];
+  pasos: Paso[];
+  mes: string;
+  onPaso?: (paso: Paso, avanza: boolean) => void; // sin él, es solo lectura
+}
+
+// Línea horizontal: un círculo por paso, unidos hasta donde va la cuenta.
+const LineaPasos: React.FC<LineaPasosProps> = ({ datos, faltan, pasos, mes, onPaso }) => (
+  <ol className="flex overflow-x-auto px-1 pb-1 pt-2" aria-label="Línea de tiempo">
+    {pasos.map((paso, i) => {
+      const situacion = situacionDe(paso, datos, faltan);
+      const fecha = paso.fecha ? datos[paso.fecha] : null;
+      const avanza = situacion === 'pendiente' && orden(paso.estado) > orden(datos.estado);
+      const devuelta = paso.estado === 'Devuelta con observaciones' && situacion !== 'pendiente';
+      const accion = avanza ? 'Registrar' : paso.fecha ? (fecha ? 'Editar' : 'Completar') : '';
+      const contenido = (
+        <>
+          <span aria-hidden="true" className={`relative z-10 flex h-11 w-11 items-center justify-center rounded-full ${devuelta && situacion !== 'falta' ? 'bg-rose-500 text-white' : PUNTO[situacion]}`}>
+            {situacion === 'falta' || devuelta ? <AlertTriangle className="h-5 w-5" /> : <Check className="h-5 w-5" strokeWidth={4} />}
+          </span>
+          <span className={`mt-3 text-[13px] font-medium leading-snug ${devuelta && situacion !== 'falta' ? 'text-rose-600' : TEXTO[situacion]}`}>{paso.titulo}</span>
+          {paso.fecha && situacion !== 'pendiente' && (
+            <span className={`mt-1 text-[11px] ${fecha ? 'text-slate-600' : 'font-semibold text-amber-700'}`}>{fecha ? fmtDate(fecha) : 'Falta la fecha'}</span>
+          )}
+          {onPaso && accion && <span className="mt-1 text-[11px] text-slate-500 underline-offset-2 group-hover:underline">{accion}</span>}
+        </>
+      );
+      return (
+        <li key={paso.estado} data-paso={paso.estado} data-situacion={situacion} aria-current={situacion === 'actual' ? 'step' : undefined} className="relative min-w-24 flex-1">
+          {i > 0 && <span aria-hidden="true" className={`absolute right-1/2 top-[19px] h-1.5 w-full ${situacion === 'pendiente' ? 'bg-[#808080]' : 'bg-[#1e90ff]'}`} />}
+          {onPaso && accion ? (
+            <button type="button" onClick={() => onPaso(paso, avanza)} aria-label={`${accion} ${paso.titulo} de ${mes}`} className="group relative flex w-full cursor-pointer flex-col items-center px-1.5 text-center">{contenido}</button>
+          ) : (
+            <div className="relative flex flex-col items-center px-1.5 text-center">{contenido}</div>
+          )}
+        </li>
+      );
+    })}
+  </ol>
 );
 
+// Encabezado del recuadro: los datos de la cuenta y de quien la cobra. El
+// monto son los honorarios mensuales de la persona.
+const DatosCuenta: React.FC<{ contratista: Contratista; titulo: React.ReactNode; datos: Datos; acciones?: React.ReactNode }> = ({ contratista, titulo, datos, acciones }) => (
+  <div className="text-[14px] leading-relaxed text-[#1a7fe0]">
+    <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-1">
+      <div>{titulo}</div>
+      <div className="flex items-center gap-3"><span>Monto: {contratista.honorarios === null ? '—' : `COP ${fmtMoney(contratista.honorarios).replace('$ ', '')}`}</span>{acciones}</div>
+    </div>
+    <p>
+      {contratista.numeroContrato && <>Contrato: {contratista.numeroContrato}, </>}
+      Fecha de recepción: {datos.fechaRecepcion ? fmtDate(datos.fechaRecepcion) : '—'}, Identificación: {contratista.cedula || '—'}, Nombre: <span className="uppercase">{fullName(contratista)}</span>, Estado: <span className="uppercase">{datos.estado}</span>
+    </p>
+  </div>
+);
+
+const RECUADRO = 'border border-[#1e90ff] bg-white p-4';
+
 interface CuentaTimelineProps {
+  contratista: Contratista;
   cuenta: CuentaCobro;
   canEdit: boolean;
   canDelete: boolean;
@@ -73,83 +126,62 @@ interface CuentaTimelineProps {
 }
 
 // Lectura: cada paso de la cuenta, qué fecha tiene y qué le falta.
-export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete }) => {
+export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const faltan = camposFaltantes(cuenta);
   const pasos = PASOS.filter((paso) => !paso.opcional || tuvoDevolucion(cuenta));
   const mes = fmtPeriodo(cuenta.periodo);
 
-  return (
-    <article className="rounded-xl border border-slate-200 text-xs" aria-label={`Cuenta de ${mes}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2 p-3">
-        <button type="button" onClick={() => setIsOpen((v) => !v)} aria-expanded={isOpen} className="inline-flex items-center gap-1.5">
-          {isOpen ? <ChevronDown className="h-3.5 w-3.5 text-slate-400" /> : <ChevronRight className="h-3.5 w-3.5 text-slate-400" />}
-          <span className="text-xs font-bold text-slate-900">No. {cuenta.numero} · {mes}</span>
-        </button>
-        <div className="flex items-center gap-2">
-          {faltan.length > 0 && (
-            <span title={faltan.map((campo) => CAMPO_CUENTA_LABEL[campo]).join(', ')} className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
-              <AlertTriangle className="h-3 w-3" /> {faltan.length === 1 ? 'Falta 1 dato' : `Faltan ${faltan.length} datos`}
-            </span>
-          )}
-          <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${ESTADO_STYLE[cuenta.estado]}`}>{cuenta.estado}</span>
-          {canEdit && (
-            <>
-              <button type="button" onClick={() => onEdit({}, '')} aria-label={`Editar cuenta de ${mes}`} className="text-slate-400 hover:text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
-              {canDelete && <button type="button" onClick={onDelete} aria-label={`Eliminar cuenta de ${mes}`} className="text-slate-400 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>}
-            </>
-          )}
-        </div>
-      </div>
+  const titulo = (
+    <button type="button" onClick={() => setIsOpen((v) => !v)} aria-expanded={isOpen} className="inline-flex items-center gap-1.5">
+      {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />} Cuenta No. {cuenta.numero} · {mes}
+    </button>
+  );
+  const acciones = canEdit && (
+    <>
+      <button type="button" onClick={() => onEdit({}, '')} aria-label={`Editar cuenta de ${mes}`} title="Editar" className="text-slate-400 hover:text-blue-600"><Pencil className="h-4 w-4" /></button>
+      {canDelete && <button type="button" onClick={onDelete} aria-label={`Eliminar cuenta de ${mes}`} title="Eliminar" className="text-slate-400 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>}
+    </>
+  );
 
-      {isOpen && (
-        <div className="border-t border-slate-100 p-3">
-          <ol>
-            {pasos.map((paso, i) => {
-              const situacion = situacionDe(paso, cuenta, faltan);
-              const fecha = paso.fecha ? cuenta[paso.fecha] : null;
-              const avanza = situacion === 'pendiente' && orden(paso.estado) > orden(cuenta.estado);
-              const editar = () => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado) as Partial<CuentaForm>) : {}, paso.fecha ?? '');
-              return (
-                // El botón de texto sube el clic a la fila: un solo manejador.
-                <PasoLinea key={paso.estado} paso={paso} situacion={situacion} isLast={i === pasos.length - 1} onClick={canEdit ? editar : undefined}>
-                  <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                    <p className={`font-semibold ${situacion === 'pendiente' ? 'text-slate-400' : 'text-slate-900'}`}>{paso.titulo}</p>
-                    <div className="flex items-center gap-3">
-                      {paso.fecha && <span className={fecha ? 'text-slate-700' : situacion === 'falta' ? 'font-semibold text-amber-700' : 'text-slate-400'}>{fecha ? fmtDate(fecha) : situacion === 'falta' ? 'Falta la fecha' : 'Pendiente'}</span>}
-                      {canEdit && (paso.fecha || avanza) && (
-                        <button
-                          type="button"
-                          aria-label={`${avanza ? 'Registrar' : fecha ? 'Editar' : 'Completar'} ${paso.titulo} de ${mes}`}
-                          className="text-[11px] font-semibold text-blue-600 hover:underline"
-                        >
-                          <span className="text-[11px]">{avanza ? 'Registrar' : fecha ? 'Editar' : 'Completar'}</span>
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  {paso.estado === 'Devuelta con observaciones' && (
-                    <p className={`mt-0.5 ${cuenta.motivoDevolucion ? 'text-rose-700' : 'font-semibold text-amber-700'}`}>
-                      {cuenta.motivoDevolucion ? <><strong>Motivo de devolución:</strong> {cuenta.motivoDevolucion}</> : 'Falta el motivo'}
-                    </p>
-                  )}
-                </PasoLinea>
-              );
-            })}
-          </ol>
-          {canEdit && !tuvoDevolucion(cuenta) && orden(cuenta.estado) >= orden('Recibida') && orden(cuenta.estado) < orden('Aprobada') && (
-            <button type="button" onClick={() => onEdit(cambioDeEstado(cuenta, 'Devuelta con observaciones') as Partial<CuentaForm>, 'motivoDevolucion')} className="mt-3 inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 hover:underline">
-              <Plus className="h-3 w-3" /> <span className="text-[11px]">Registrar devolución</span>
-            </button>
-          )}
-          <p className="mt-3 border-t border-slate-100 pt-2 text-slate-600"><strong>Observaciones cuenta de cobro:</strong> {cuenta.observaciones || '—'}</p>
-        </div>
+  if (!isOpen) {
+    return (
+      <article className={`${RECUADRO} py-2.5!`} aria-label={`Cuenta de ${mes}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[14px] text-[#1a7fe0]">{titulo}<div className="flex items-center gap-3"><span className="uppercase">{cuenta.estado}</span>{acciones}</div></div>
+      </article>
+    );
+  }
+
+  return (
+    <article className={RECUADRO} aria-label={`Cuenta de ${mes}`}>
+      <DatosCuenta contratista={contratista} titulo={titulo} datos={cuenta} acciones={acciones} />
+      {faltan.length > 0 && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs font-semibold text-amber-700" title={faltan.map((campo) => CAMPO_CUENTA_LABEL[campo]).join(', ')}>
+          <AlertTriangle className="h-3.5 w-3.5" /> {faltan.length === 1 ? 'Falta 1 dato' : `Faltan ${faltan.length} datos`}
+        </p>
+      )}
+      <div className="mt-4">
+        <LineaPasos datos={cuenta} faltan={faltan} pasos={pasos} mes={mes}
+          onPaso={canEdit ? (paso, avanza) => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado) as Partial<CuentaForm>) : {}, paso.fecha ?? '') : undefined} />
+      </div>
+      {tuvoDevolucion(cuenta) && (
+        <p className={`mt-3 text-xs ${cuenta.motivoDevolucion ? 'text-rose-700' : 'font-semibold text-amber-700'}`}>
+          {cuenta.motivoDevolucion ? <><strong>Motivo de devolución:</strong> {cuenta.motivoDevolucion}</> : 'Falta el motivo de devolución'}
+        </p>
+      )}
+      {cuenta.observaciones && <p className="mt-2 text-xs text-slate-600"><strong>Observaciones:</strong> {cuenta.observaciones}</p>}
+      {canEdit && !tuvoDevolucion(cuenta) && orden(cuenta.estado) >= orden('Recibida') && orden(cuenta.estado) < orden('Aprobada') && (
+        <button type="button" onClick={() => onEdit(cambioDeEstado(cuenta, 'Devuelta con observaciones') as Partial<CuentaForm>, 'motivoDevolucion')} className="mt-3 inline-flex items-center gap-1 text-xs! font-semibold! text-rose-700 hover:underline">
+          <Plus className="h-3 w-3" /> Registrar devolución
+        </button>
       )}
     </article>
   );
 };
 
 interface CuentaEditorProps {
+  contratista: Contratista;
+  numero: number | null; // null = cuenta nueva
   initial: CuentaForm;
   foco: string; // campo del paso desde el que se entró
   isSaving: boolean;
@@ -160,8 +192,9 @@ interface CuentaEditorProps {
 
 // Edición: la misma línea con todos sus campos. Lo obligatorio depende del
 // estado elegido y se valida completo al guardar.
-export const CuentaEditor: React.FC<CuentaEditorProps> = ({ initial, foco, isSaving, onTouched, onCancel, onSave }) => {
+export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
   const [form, setForm] = useState<CuentaForm>(initial);
+  const formRef = useRef<HTMLFormElement>(null);
   const [conDevolucion, setConDevolucion] = useState(tuvoDevolucion(initial));
   const set = (key: keyof CuentaForm) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
   const requeridos = camposRequeridos(form);
@@ -178,37 +211,40 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ initial, foco, isSav
     setForm((prev) => ({ ...prev, fechaDevolucion: '', motivoDevolucion: '', fechaRecepcionCorregida: '' }));
   };
 
+  // Tocar un paso pendiente lleva la cuenta hasta él; uno ya dado, a su fecha.
+  const irAPaso = (paso: Paso, avanza: boolean) => {
+    if (avanza) {
+      onTouched();
+      setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, paso.estado) as Partial<CuentaForm>) }));
+    }
+    if (paso.fecha) formRef.current?.querySelector<HTMLInputElement>(`[name="${paso.fecha}"]`)?.focus();
+  };
+
   return (
-    <form onChange={onTouched} onSubmit={(e) => { e.preventDefault(); onSave(form); }} className="rounded-xl border border-blue-200 bg-blue-50/30 p-3 text-xs" aria-label="Editar cuenta de cobro">
-      <fieldset disabled={isSaving} className="space-y-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+    <form ref={formRef} onChange={onTouched} onSubmit={(e) => { e.preventDefault(); onSave(form); }} className={`${RECUADRO} text-xs`} aria-label="Editar cuenta de cobro">
+      <DatosCuenta contratista={contratista} datos={form} titulo={numero === null ? 'Cuenta nueva' : `Cuenta No. ${numero}${form.periodo ? ` · ${fmtPeriodo(form.periodo)}` : ''}`} />
+      <div className="my-4">
+        <LineaPasos datos={form} faltan={faltan} pasos={pasos} mes={form.periodo ? fmtPeriodo(form.periodo) : 'la cuenta nueva'} onPaso={isSaving ? undefined : irAPaso} />
+      </div>
+      <fieldset disabled={isSaving} className="space-y-4 border-t border-blue-100 pt-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
           <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
           <Field label="Estado de la cuenta *">
             <select value={form.estado} onChange={(e) => setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, e.target.value) as Partial<CuentaForm>) }))} className={INPUT}>
               {ESTADOS_CUENTA.map((o) => <option key={o}>{o}</option>)}
             </select>
           </Field>
-        </div>
-
-        <ol>
-          {pasos.map((paso, i) => (
-            <PasoLinea key={paso.estado} paso={paso} situacion={situacionDe(paso, form, faltan)} isLast={i === pasos.length - 1}>
-              <p className="font-semibold text-slate-900">{paso.titulo}</p>
-              {paso.fecha && (
-                <div className="mt-1 max-w-56">
-                  <Field label={label(paso.fecha)}><DateInput value={form[paso.fecha]} onChange={set(paso.fecha)} required={req(paso.fecha)} autoFocus={foco === paso.fecha} /></Field>
-                </div>
-              )}
-              {paso.estado === 'Devuelta con observaciones' && (
-                <div className="mt-2">
-                  <Field label={label('motivoDevolucion')}>
-                    <textarea rows={2} value={form.motivoDevolucion} required={req('motivoDevolucion')} autoFocus={foco === 'motivoDevolucion'} onChange={(e) => set('motivoDevolucion')(e.target.value)} className={INPUT} />
-                  </Field>
-                </div>
-              )}
-            </PasoLinea>
+          {pasos.map((paso) => paso.fecha && (
+            <Field key={paso.fecha} label={label(paso.fecha)}>
+              <DateInput name={paso.fecha} value={form[paso.fecha]} onChange={set(paso.fecha)} required={req(paso.fecha)} autoFocus={foco === paso.fecha} />
+            </Field>
           ))}
-        </ol>
+        </div>
+        {muestraDevolucion && (
+          <Field label={label('motivoDevolucion')}>
+            <textarea rows={2} value={form.motivoDevolucion} required={req('motivoDevolucion')} autoFocus={foco === 'motivoDevolucion'} onChange={(e) => set('motivoDevolucion')(e.target.value)} className={INPUT} />
+          </Field>
+        )}
 
         {muestraDevolucion ? (
           !estadoDeDevolucion && <button type="button" onClick={quitarDevolucion} className="text-[11px] font-semibold text-slate-500 hover:text-rose-700 hover:underline"><span className="text-[11px]">Quitar devolución y corrección</span></button>

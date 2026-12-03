@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, Plus, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Plus, Reply, Trash2, X } from 'lucide-react';
 import { CurrencyInput } from '../common/CurrencyInput';
 import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
 import { DateInput, Field, INPUT } from './contratacionFields';
@@ -134,9 +134,9 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50" role="dialog" aria-modal="true" aria-label={contratista ? fullName(contratista) : 'Nuevo contratista'}>
-      <button type="button" className="flex-1 cursor-default" onClick={handleClose} aria-label="Cerrar ficha" tabIndex={-1} />
-      <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
+    <div className={`fixed inset-0 z-50 flex bg-slate-900/50 ${verCuentas ? 'items-center justify-center p-2 sm:p-6' : 'justify-end'}`} role="dialog" aria-modal="true" aria-label={contratista ? fullName(contratista) : 'Nuevo contratista'}>
+      <button type="button" className={verCuentas ? 'absolute inset-0 cursor-default' : 'flex-1 cursor-default'} onClick={handleClose} aria-label="Cerrar ficha" tabIndex={-1} />
+      <div className={`relative flex w-full flex-col bg-white shadow-2xl ${verCuentas ? 'max-h-full max-w-5xl rounded-lg' : 'h-full max-w-2xl'}`}>
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="min-w-0">
             <h3 className="truncate text-sm font-bold text-slate-900">{contratista ? fullName(contratista) : 'Nuevo contratista'}</h3>
@@ -216,7 +216,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
               </div>
 
               {editing && !editing.id && (
-                <CuentaEditor initial={{ ...EMPTY_CUENTA, ...editing.form }} foco="" isSaving={isSaving} onTouched={() => setCuentaTouched(true)} onCancel={() => setEditing(null)} onSave={(cuenta) => handleSaveCuenta(null, cuenta)} />
+                <CuentaEditor initial={{ ...EMPTY_CUENTA, ...editing.form }} contratista={contratista} numero={null} foco="" isSaving={isSaving} onTouched={() => setCuentaTouched(true)} onCancel={() => setEditing(null)} onSave={(cuenta) => handleSaveCuenta(null, cuenta)} />
               )}
               {contratista.cuentas.length === 0 && !editing && <p className="text-xs text-slate-500">Aún no tiene cuentas de cobro.</p>}
 
@@ -224,6 +224,8 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 editing?.id === cuenta.id ? (
                   <CuentaEditor
                     key={cuenta.id}
+                    contratista={contratista}
+                    numero={cuenta.numero}
                     initial={{ ...pickForm(EMPTY_CUENTA, cuenta), ...editing.form }}
                     foco={editing.foco ?? ''}
                     isSaving={isSaving}
@@ -234,6 +236,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 ) : (
                   <CuentaTimeline
                     key={cuenta.id}
+                    contratista={contratista}
                     cuenta={cuenta}
                     canEdit={canEdit && !editing && !isSaving}
                     canDelete={canDelete}
@@ -247,7 +250,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           )}
         </div>
 
-        {canEdit && (
+        {(canEdit || verCuentas) && (
           <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-5 py-3">
             {contratista && canDelete && !verCuentas ? (
               <button type="button" onClick={handleDelete} disabled={isSaving} className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 disabled:opacity-50">
@@ -255,7 +258,9 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
               </button>
             ) : <span />}
             <div className="flex gap-2">
-              <button type="button" onClick={handleClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cerrar</button>
+              {verCuentas
+                ? <button type="button" onClick={handleClose} className="inline-flex items-center gap-1.5 rounded-md bg-[#d9534f] px-4 py-2 text-sm! font-bold! text-white hover:bg-[#c9302c]"><Reply className="h-4 w-4" /> Cerrar</button>
+                : <button type="button" onClick={handleClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cerrar</button>}
               {!verCuentas && <button type="submit" form="contratista-form" disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">
                 {contratista ? 'Guardar datos' : 'Crear contratista'}
               </button>}
