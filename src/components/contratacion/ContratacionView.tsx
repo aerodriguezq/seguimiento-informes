@@ -3,7 +3,7 @@ import { CalendarPlus, FileSpreadsheet, Plus, Search, Upload, UserCheck } from '
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import {
-  Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, DOCUMENTOS_STYLE, ESTADOS_CUENTA, ESTADO_STYLE,
+  Contratista, CuentaCobro, RegresoGoogle, DOCUMENTOS_OPCIONES, DOCUMENTOS_STYLE, ESTADOS_CUENTA, ESTADO_STYLE,
   cambioDeEstado, contratacionRequest, cuentaVisible, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
 } from './contratacionShared';
 import { exportarExcel } from './contratacionExcel';
@@ -14,6 +14,8 @@ interface ContratacionViewProps {
   currentProject: Project | null;
   projects: Project[];
   enabledProjectIds: string[] | null; // null = aún cargando
+  regresoGoogle: RegresoGoogle | null;
+  onRegresoUsado: () => void;
 }
 
 type Tab = 'contratacion' | 'cuentas';
@@ -21,7 +23,7 @@ const SIN_CUENTA = 'Sin cuenta';
 const TH = 'whitespace-nowrap px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-slate-500';
 const TD = 'px-3 py-2 align-top text-xs text-slate-700';
 
-export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds }) => {
+export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado }) => {
   const { canEdit, user } = useAuth();
   const editable = canEdit('contratacion');
   const projectId = currentProject?.id ?? '';
@@ -349,11 +351,12 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           onChanged={load}
         />
       )}
-      {isImportOpen && (
+      {(isImportOpen || (regresoGoogle && editable)) && (
         <ImportContratacionModal
           projects={projects.filter((p) => enabledProjectIds.includes(p.id))}
           currentProjectId={projectId}
-          onClose={() => setIsImportOpen(false)}
+          regresoGoogle={regresoGoogle}
+          onClose={() => { setIsImportOpen(false); onRegresoUsado(); }}
           onImported={async (importedProjectId) => { if (importedProjectId === projectId) await load(); }}
         />
       )}

@@ -42,6 +42,27 @@ export function sessionCookie(value: string, maxAge = 60 * 60 * 24 * 30, name = 
   return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAge}`;
 }
 
+// Permiso de solo lectura de hojas de la persona con sesión iniciada (no de
+// la cuenta compartida de Fuentes Drive). Vive solo en su navegador, dura lo
+// que dura el token de Google (1 hora) y queda atado a su sesión de la app:
+// si cierra sesión o entra otra persona, deja de servir.
+const SHEETS_COOKIE = 'sheets_token';
+
+export function sheetsTokenCookie(appSessionId: string, accessToken: string, maxAge: number) {
+  return sessionCookie(`${appSessionId}:${accessToken}`, maxAge, SHEETS_COOKIE);
+}
+
+export function clearSheetsTokenCookie() {
+  return sessionCookie('', 0, SHEETS_COOKIE);
+}
+
+export function readSheetsToken(request: { headers: { cookie?: string } }): string | null {
+  const appSessionId = readCookie(request, 'app_session');
+  const value = readCookie(request, SHEETS_COOKIE);
+  if (!appSessionId || !value?.startsWith(`${appSessionId}:`)) return null;
+  return value.slice(appSessionId.length + 1) || null;
+}
+
 export function clearSessionCookie() {
   return sessionCookie('', 0);
 }

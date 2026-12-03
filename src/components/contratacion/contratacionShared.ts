@@ -105,12 +105,42 @@ export function cuentaVisible(c: Contratista, periodo: string): CuentaCobro | nu
   return (periodo ? c.cuentas.find((cuenta) => cuenta.periodo === periodo) : c.cuentas[0]) ?? null;
 }
 
+export class ContratacionError extends Error {
+  constructor(message: string, public needsGoogle: boolean) {
+    super(message);
+  }
+}
+
+// Al ir a Google por el permiso se sale de la página: aquí queda lo necesario
+// para retomar la importación al volver (a /contratacion?hoja=…).
+const PENDIENTE_KEY = 'contratacionHojaPendiente';
+
+export function irAPermisoGoogle(projectId: string, url: string) {
+  try { sessionStorage.setItem(PENDIENTE_KEY, JSON.stringify({ projectId, url })); } catch { /* sin sessionStorage se vuelve a pegar el enlace */ }
+  window.location.href = '/api/auth/google/sheets-start';
+}
+
+export interface RegresoGoogle { resultado: string; projectId: string; url: string }
+
+// Lee el resultado una sola vez y limpia la URL, para que recargar no repita.
+export function tomarRegresoGoogle(): RegresoGoogle | null {
+  const resultado = new URLSearchParams(window.location.search).get('hoja');
+  if (!resultado) return null;
+  window.history.replaceState(window.history.state, '', window.location.pathname);
+  try {
+    const pendiente = JSON.parse(sessionStorage.getItem(PENDIENTE_KEY) || 'null');
+    sessionStorage.removeItem(PENDIENTE_KEY);
+    if (pendiente?.projectId && pendiente?.url) return { resultado, projectId: String(pendiente.projectId), url: String(pendiente.url) };
+  } catch { /* ignorar */ }
+  return null;
+}
+
 export async function contratacionRequest<T = any>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', query: Record<string, string>, body?: unknown): Promise<T> {
   const response = await fetch(`/api/catalogs${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`, {
     method,
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   });
   const payload = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(payload?.errors?.[0] || 'No fue posible completar la operación.');
+  if (!response.ok) throw new ContratacionError(payload?.errors?.[0] || 'No fue posible completar la operación.', Boolean(payload?.meta?.needsGoogle));
   return payload.data as T;
 }

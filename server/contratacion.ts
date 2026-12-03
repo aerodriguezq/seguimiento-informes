@@ -1,9 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from './admin-auth.js';
 import { COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
-import { getConnectedAccessToken, getDriveFileMeta, downloadDriveFileBuffer } from './google-drive.js';
-import { getSheetValues, listSheetTabs } from './google-sheets.js';
-import { getExcelValues, isExcelMimeType, loadExcelWorkbook } from './excel-seguimiento-source.js';
+import { readSheetsToken } from './google-oauth.js';
+import { getSheetValues, getSpreadsheetInfo } from './google-sheets.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -22,7 +21,8 @@ export function isContratacionKind(kind: unknown): kind is ContratacionKind {
 }
 
 class HttpError extends Error {
-  constructor(public status: number, message: string) {
+  // meta viaja en la respuesta, para que la pantalla sepa qué ofrecer.
+  constructor(public status: number, message: string, public meta: Record<string, unknown> = {}) {
     super(message);
   }
 }
@@ -319,9 +319,8 @@ export async function handleContratacion(
         return ok(row ?? null);
       }
       if (request.method === 'POST') {
-        const accessToken = await getConnectedAccessToken(sql);
-        if (!accessToken) throw new HttpError(503, 'No hay una cuenta de Google conectada. Un administrador debe conectarla en Fuentes Drive.');
-        const hoja = await leerHojaDeGoogle(accessToken, text(data.url));
+        const user = await getSessionUser(request, sql);
+        const hoja = await leerHojaDeGoogle(readSheetsToken(request), user?.email ?? '', text(data.url));
         await sql`
           INSERT INTO contratacion_hojas (proyecto_id, url, nombre) VALUES (${projectId}, ${hoja.url}, ${hoja.nombre})
           ON CONFLICT (proyecto_id) DO UPDATE SET url = EXCLUDED.url, nombre = EXCLUDED.nombre, leida_en = NOW()
@@ -407,8 +406,8 @@ export async function handleContratacion(
 
     throw new HttpError(405, 'Operación no soportada.');
   } catch (error) {
-    const fail = (status: number, message: string) => response.status(status).json({ data: null, meta: {}, errors: [message] });
-    if (error instanceof HttpError) return fail(error.status, error.message);
+    const fail = (status: number, message: string, meta: Record<string, unknown> = {}) => response.status(status).json({ data: null, meta, errors: [message] });
+    if (error instanceof HttpError) return fail(error.status, error.message, error.meta);
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
     if (code === '42P01') {
       const migracion = String((error as Error).message).includes('contratacion_hojas') ? '061' : '060';
@@ -433,46 +432,39 @@ function mapCuenta(row: any) {
   return { ...row, id: String(row.id), contratistaId: String(row.contratistaId) };
 }
 
-const GOOGLE_SHEETS_MIME = 'application/vnd.google-apps.spreadsheet';
-
-// Solo sale de aquí lo leído en las columnas de la plantilla: el resto de la
-// hoja (y cualquier hoja que no sea la plantilla) nunca llega al navegador.
-async function leerHojaDeGoogle(accessToken: string, rawUrl: string): Promise<PlantillaLeida & { url: string; nombre: string }> {
+// Lee con la cuenta de Google de quien tiene la sesión iniciada. Solo sale de
+// aquí lo leído en las columnas de la plantilla: el resto de la hoja (y
+// cualquier hoja que no sea la plantilla) nunca llega al navegador.
+async function leerHojaDeGoogle(accessToken: string | null, email: string, rawUrl: string): Promise<PlantillaLeida & { url: string; nombre: string }> {
   const match = rawUrl.match(/^https:\/\/(?:docs|drive)\.google\.com\/.*?\/d\/([\w-]{20,})/);
   if (!match) throw new HttpError(400, 'Pega el enlace completo de la hoja (https://docs.google.com/spreadsheets/d/…).');
   const fileId = match[1];
   const gid = rawUrl.match(/[#?&]gid=(\d+)/)?.[1] ?? null;
+  const pedirPermiso = () => new HttpError(403, `Para leer la hoja, Google necesita tu permiso con la cuenta ${email}.`, { needsGoogle: true });
+  if (!accessToken) throw pedirPermiso();
 
   try {
-    const meta = await getDriveFileMeta(accessToken, fileId);
+    const { title, tabs } = await getSpreadsheetInfo(accessToken, fileId);
+    // Primero la pestaña del enlace; si no es la plantilla, las demás.
+    const ordered = [...tabs.filter((tab) => tab.id === gid), ...tabs.filter((tab) => tab.id !== gid)].slice(0, 20);
     let plantilla: PlantillaLeida | null = null;
-    if (meta.mimeType === GOOGLE_SHEETS_MIME) {
-      // Primero la pestaña del enlace; si no es la plantilla, las demás.
-      const tabs = await listSheetTabs(accessToken, fileId);
-      const ordered = [...tabs.filter((tab) => tab.id === gid), ...tabs.filter((tab) => tab.id !== gid)].slice(0, 20);
-      for (const tab of ordered) {
-        plantilla = leerPestana(await getSheetValues(accessToken, fileId, tab.name));
-        if (plantilla) break;
-      }
-    } else if (isExcelMimeType(meta.mimeType)) {
-      const workbook = await loadExcelWorkbook(await downloadDriveFileBuffer(accessToken, fileId));
-      for (const sheet of workbook.worksheets) {
-        plantilla = leerPestana(getExcelValues(sheet));
-        if (plantilla) break;
-      }
-    } else {
-      throw new HttpError(400, 'El enlace no es de una hoja de Google Sheets ni de un Excel.');
+    for (const tab of ordered) {
+      plantilla = leerPestana(await getSheetValues(accessToken, fileId, tab.name));
+      if (plantilla) break;
     }
     if (!plantilla) throw new HttpError(400, 'Ninguna pestaña de esa hoja tiene las columnas "Nombres" y "Apellidos" de la plantilla.');
-    return { ...plantilla, url: `https://docs.google.com/spreadsheets/d/${fileId}/edit${gid ? `#gid=${gid}` : ''}`, nombre: meta.name };
+    return { ...plantilla, url: `https://docs.google.com/spreadsheets/d/${fileId}/edit${gid ? `#gid=${gid}` : ''}`, nombre: title };
   } catch (error) {
     if (error instanceof HttpError) throw error;
-    console.error('No fue posible leer la hoja de Contratación', error);
     const message = error instanceof Error ? error.message : '';
-    if (/not found|permission|forbidden/i.test(message)) {
-      throw new HttpError(400, 'La cuenta de Google conectada en Fuentes Drive no puede abrir esa hoja. Compártela con esa cuenta e intenta de nuevo.');
+    if (/invalid authentication|invalid credentials|insufficient authentication|respondió 401/i.test(message)) throw pedirPermiso();
+    if (/not supported for this document/i.test(message)) {
+      throw new HttpError(400, 'Ese archivo es un Excel guardado en Drive. Ábrelo y usa Archivo > Guardar como Hojas de cálculo de Google, o impórtalo en la pestaña Archivo Excel.');
     }
-    if (/Fuentes Drive|expiró/.test(message)) throw new HttpError(503, message);
+    if (/does not have permission|entity was not found|respondió 40[34]/i.test(message)) {
+      throw new HttpError(400, `Tu cuenta ${email} no puede abrir esa hoja. Pide que la compartan contigo o revisa el enlace.`);
+    }
+    console.error('No fue posible leer la hoja de Contratación', error);
     throw new HttpError(502, 'Google no permitió leer la hoja en este momento. Intenta de nuevo.');
   }
 }
