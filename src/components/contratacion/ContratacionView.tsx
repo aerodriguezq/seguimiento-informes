@@ -12,6 +12,7 @@ import {
 import { exportarExcel } from './contratacionExcel';
 import { ContratistaDrawer, CuentaDraft } from './ContratistaDrawer';
 import { ImportContratacionModal } from './ImportContratacionModal';
+import { ListaDesplegable, Opcion, aOpciones } from '../common/ListaDesplegable';
 import { Dropdown, MENU_ITEM, Pendiente, PendientesBell, Seccion } from './ContratacionShell';
 
 interface ContratacionViewProps {
@@ -357,12 +358,12 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
             <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por nombre, cédula o contrato..." aria-label="Buscar" className="w-full rounded-full border border-blue-100 bg-white py-2 pl-10 pr-3 text-[13px]! text-slate-800 outline-none focus:border-blue-500" />
           </div>
-          <FilterSelect label="Cargo" value={cargo} onChange={setCargo}><option value="">Todos los cargos</option>{cargos.map((c) => <option key={c}>{c}</option>)}</FilterSelect>
-          <FilterSelect label="Municipio" value={municipio} onChange={setMunicipio}><option value="">Todos los municipios</option>{municipios.map((m) => <option key={m}>{m}</option>)}</FilterSelect>
+          <FilterSelect label="Cargo" value={cargo} onChange={setCargo} opciones={[{ value: '', label: 'Todos los cargos' }, ...aOpciones(cargos)]} />
+          <FilterSelect label="Municipio" value={municipio} onChange={setMunicipio} opciones={[{ value: '', label: 'Todos los municipios' }, ...aOpciones(municipios)]} />
           {!enCuentas ? (
-            <FilterSelect label="Documentos completos" value={documentos} onChange={setDocumentos}><option value="">Documentos: todos</option>{DOCUMENTOS_OPCIONES.map((o) => <option key={o}>{o}</option>)}</FilterSelect>
+            <FilterSelect label="Documentos completos" value={documentos} onChange={setDocumentos} opciones={[{ value: '', label: 'Documentos: todos' }, ...aOpciones(DOCUMENTOS_OPCIONES)]} />
           ) : (
-            <FilterSelect label="Mes" value={periodo} onChange={(v) => { setPeriodo(v); setEstado(''); }}><option value="">Última cuenta</option>{periodos.map((p) => <option key={p} value={p}>{fmtPeriodo(p)}</option>)}</FilterSelect>
+            <FilterSelect label="Mes" value={periodo} onChange={(v) => { setPeriodo(v); setEstado(''); }} opciones={[{ value: '', label: 'Última cuenta' }, ...periodos.map((p) => ({ value: p, label: fmtPeriodo(p) }))]} />
           )}
           {pendienteActivo && (
             <button type="button" onClick={() => setPendiente('')} aria-label={`Quitar filtro ${pendienteActivo.label}`} className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs! font-semibold! text-red-700 hover:bg-red-100">{pendienteActivo.label} <X className="h-3.5 w-3.5" /></button>
@@ -566,22 +567,15 @@ const Kpi: React.FC<{
   );
 };
 
-const FilterSelect: React.FC<{ label: string; value: string; onChange: (value: string) => void; children: React.ReactNode }> = ({ label, value, onChange, children }) => (
-  <div className="relative">
-    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="max-w-40 appearance-none truncate rounded-xl 2xl:max-w-48 border border-blue-100 bg-white py-2 pl-3 pr-8 text-[12px]! font-semibold! text-[#12295a] outline-none focus:border-blue-500">{children}</select>
-    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-  </div>
+const FilterSelect: React.FC<{ label: string; value: string; onChange: (value: string) => void; opciones: Opcion[] }> = (props) => (
+  <ListaDesplegable {...props} className="max-w-40 rounded-xl border border-blue-100 bg-white py-2 pl-3 pr-2.5 text-[12px]! font-semibold! text-[#12295a] outline-none focus:border-blue-500 2xl:max-w-48" />
 );
 
 const PillSelect: React.FC<{
   label: string; value: string; options: readonly string[]; style: Record<string, string>; disabled: boolean; onChange: (value: string) => void;
 }> = ({ label, value, options, style, disabled, onChange }) => (
-  <div className={`relative inline-block rounded-xl border ${style[value] ?? ''}`}>
-    <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className="cursor-pointer appearance-none rounded-xl bg-transparent py-1 pl-3 pr-7 text-[11px]! font-semibold! outline-none disabled:cursor-default disabled:opacity-100">
-      {options.map((o) => <option key={o} value={o} className="bg-white text-slate-800">{o}</option>)}
-    </select>
-    <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2" />
-  </div>
+  <ListaDesplegable label={label} value={value} opciones={aOpciones(options)} disabled={disabled} onChange={onChange}
+    className={`max-w-52 whitespace-nowrap rounded-xl border py-1 pl-3 pr-2 text-[11px]! font-semibold! outline-none ${style[value] ?? ''}`} />
 );
 
 const Faltantes: React.FC<{ cuenta: CuentaCobro; onOpen: () => void }> = ({ cuenta, onOpen }) => {

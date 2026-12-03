@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { ChevronDown, FolderKanban } from 'lucide-react';
+import { FolderKanban } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
+import { ListaDesplegable } from '../common/ListaDesplegable';
 import { ContratacionView } from './ContratacionView';
 import { ContratacionSidebar, EstadoSistema, Seccion, UserMenu } from './ContratacionShell';
 import { RegresoGoogle, tomarRegresoGoogle } from './contratacionShared';
@@ -50,13 +51,10 @@ export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, 
   const topBar = (
     <>
       {current && available.length > 1 && (
-        <label className="relative flex min-w-0 items-center text-xs text-slate-600">
-          <span className="sr-only">Proyecto</span>
-          <select value={current.id} onChange={(e) => select(e.target.value)} className="min-w-0 max-w-56 appearance-none truncate rounded-full border border-blue-100 bg-white py-1.5 pl-3 pr-8 text-xs! font-semibold! text-slate-800 outline-none focus:border-blue-500">
-            {available.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-500" />
-        </label>
+        <div className="min-w-0 max-w-56">
+          <ListaDesplegable label="Proyecto" value={current.id} onChange={select} opciones={available.map((p) => ({ value: p.id, label: p.name }))}
+            className="w-full rounded-full border border-blue-100 bg-white py-1.5 pl-3 pr-2.5 text-xs! font-semibold! text-slate-800 outline-none focus:border-blue-500" />
+        </div>
       )}
       <UserMenu onGoHome={onGoHome} />
     </>
