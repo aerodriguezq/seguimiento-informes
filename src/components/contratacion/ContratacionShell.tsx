@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, ChartNoAxesColumnIncreasing, ChevronDown, CircleDollarSign, House, LogOut, Users, type LucideIcon } from 'lucide-react';
+import { Bell, ChevronDown, CircleDollarSign, House, LogOut, Users, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 
 // Marco visual de Contratación: menú lateral, avisos y menú del usuario.
@@ -127,8 +127,10 @@ export const ContratacionSidebar: React.FC<SidebarProps> = ({ estado, seccion, o
         <path d="M0 120 C44 94 84 132 124 96 S164 66 176 70" fill="none" stroke="#60a5fa" strokeOpacity=".4" />
       </svg>
       <button type="button" onClick={onGoHome} title="Volver al inicio" aria-label="Volver al inicio" className="relative flex shrink-0 flex-col items-center gap-2 py-2 pl-3 text-center lg:px-3 lg:pb-8 lg:pt-7">
-        <ChartNoAxesColumnIncreasing className="h-7 w-7 text-sky-200 lg:h-11 lg:w-11" strokeWidth={3.4} aria-hidden="true" />
-        <span className="hidden text-[15px] font-bold leading-tight lg:block">Seguimiento<br />Informes</span>
+        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-tr from-[#3B82F6] via-[#5238F5] to-[#8B5CF6] shadow-md ring-1 ring-white/20 lg:h-14 lg:w-14 lg:rounded-2xl">
+          <img src="/logo.svg" alt="" className="h-6 w-6 object-contain lg:h-9 lg:w-9" />
+        </span>
+        <span className="hidden text-[15px] font-bold leading-tight lg:block">Seguimiento<br />de Informes</span>
       </button>
       <nav aria-label="Secciones" className="relative flex flex-1 gap-1 overflow-x-auto p-2 lg:flex-col lg:gap-2 lg:overflow-visible lg:px-2.5">
         {SECCIONES.map(({ key, label, icon: Icon }) => (
