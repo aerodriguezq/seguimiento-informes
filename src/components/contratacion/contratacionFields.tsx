@@ -9,6 +9,6 @@ export const Field: React.FC<{ label: string; wide?: boolean; children: React.Re
   </label>
 );
 
-export const DateInput: React.FC<{ value: string; onChange: (value: string) => void; required?: boolean; autoFocus?: boolean }> = ({ value, onChange, required, autoFocus }) => (
-  <input type="date" min="2000-01-01" max="2100-12-31" value={value} required={required} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} className={INPUT} />
+export const DateInput: React.FC<{ name?: string; value: string; onChange: (value: string) => void; required?: boolean; autoFocus?: boolean }> = ({ name, value, onChange, required, autoFocus }) => (
+  <input type="date" name={name} min="2000-01-01" max="2100-12-31" value={value} required={required} autoFocus={autoFocus} onChange={(e) => onChange(e.target.value)} className={INPUT} />
 );
