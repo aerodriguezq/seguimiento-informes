@@ -1855,6 +1855,9 @@ export default function App() {
         isLoading={isLoadingWorkspace}
         error={workspaceError}
         onGoHome={() => { setSpace('hub'); navigate('/dashboard'); }}
+        onGoInformes={canViewModule('reports') ? () => { setSpace('informes'); goToModule('reports'); } : null}
+        onGoReportes={() => { setSpace('informes'); goToModule('dashboard'); }}
+        onGoConfig={canViewModule('config_home') ? () => { setSpace('config'); goToModule('config_home'); } : null}
       />
     );
   }
