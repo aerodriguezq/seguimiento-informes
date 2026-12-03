@@ -6,8 +6,12 @@ import {
   sessionCookie,
   clearOAuthStateCookie,
   clearSessionCookie,
+  clearSheetsTokenCookie,
+  sheetsReadScope,
+  sheetsTokenCookie,
 } from '../../../server/google-oauth.js';
 import { getSql } from '../../../server/db.js';
+import { getModuleLevelRequest, getSessionUser } from '../../../server/admin-auth.js';
 import { withApiMetrics } from '../../../server/metrics.js';
 
 function base64url(input: Buffer | string): string {
@@ -93,8 +97,68 @@ async function appLogout(request: VercelRequest, response: VercelResponse) {
     const sql = await getSql();
     await sql`DELETE FROM app_sesiones WHERE session_id = ${sessionId}`;
   }
-  response.setHeader('Set-Cookie', sessionCookie('', 0, 'app_session'));
+  response.setHeader('Set-Cookie', [sessionCookie('', 0, 'app_session'), clearSheetsTokenCookie()]);
   return response.status(200).json({ data: null, meta: {}, errors: [] });
+}
+
+// Permiso para que Contratación lea hojas de Google con la cuenta de quien
+// tiene la sesión iniciada. El estado codifica "sheets:" para que el callback
+// NUNCA lo confunda con "Conectar Google Drive" (que reemplazaría la conexión
+// compartida de toda la app). Sin prompt: Google solo pregunta la primera vez.
+async function sheetsStart(request: VercelRequest, response: VercelResponse) {
+  try {
+    const sql = await getSql();
+    const user = await getSessionUser(request, sql);
+    if (!user || (await getModuleLevelRequest(request, sql, 'contratacion')) !== 'edit') {
+      return response.redirect(302, '/');
+    }
+    const client = await getGoogleOAuthClient();
+    const state = `sheets:${crypto.randomUUID()}`;
+    response.setHeader('Set-Cookie', sessionCookie(state, 600, 'oauth_state'));
+    return response.redirect(302, client.generateAuthUrl({
+      access_type: 'online',
+      scope: ['openid', 'email', sheetsReadScope],
+      login_hint: user.email,
+      state,
+    }));
+  } catch (error) {
+    console.error('Google Sheets OAuth start failed', error);
+    return response.redirect(302, '/contratacion?hoja=error');
+  }
+}
+
+async function sheetsCallback(request: VercelRequest, response: VercelResponse) {
+  const finish = (result: string, cookies: string[] = []) => {
+    response.setHeader('Set-Cookie', [clearOAuthStateCookie(), ...cookies]);
+    return response.redirect(302, `/contratacion?hoja=${result}`);
+  };
+  try {
+    // Si la persona cancela, Google vuelve con ?error= y sin código.
+    const code = typeof request.query.code === 'string' ? request.query.code : '';
+    if (!code) return finish('cancelado');
+
+    const sql = await getSql();
+    const appSessionId = readCookie(request, 'app_session');
+    const user = await getSessionUser(request, sql);
+    if (!user || !appSessionId) return finish('error');
+
+    const client = await getGoogleOAuthClient();
+    const { tokens } = await client.getToken(code);
+    // En la pantalla de Google se puede desmarcar el permiso de hojas.
+    if (!tokens.access_token || !tokens.scope?.split(' ').includes(sheetsReadScope)) return finish('cancelado');
+
+    const userResponse = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${tokens.access_token}` },
+    });
+    const googleUser = await userResponse.json();
+    if (String(googleUser.email ?? '').trim().toLowerCase() !== user.email.trim().toLowerCase()) return finish('otra-cuenta');
+
+    const seconds = tokens.expiry_date ? Math.floor((tokens.expiry_date - Date.now()) / 1000) - 60 : 3000;
+    return finish('ok', [sheetsTokenCookie(appSessionId, tokens.access_token, Math.min(3600, Math.max(0, seconds)))]);
+  } catch (error) {
+    console.error('Google Sheets OAuth callback failed', error);
+    return finish('error');
+  }
 }
 
 // Permitidos EXACTOS como prefijo de "return" -- cualquier otro valor se
@@ -222,6 +286,7 @@ async function callback(request: VercelRequest, response: VercelResponse) {
     if (!stateCookie || stateCookie !== state) {
       return response.status(400).send('Estado OAuth inválido.');
     }
+    if (state.startsWith('sheets:')) return await sheetsCallback(request, response);
 
     const code = typeof request.query.code === 'string' ? request.query.code : '';
     if (!code) return response.status(400).send('Google no devolvió un código OAuth.');
@@ -301,6 +366,8 @@ function handler(request: VercelRequest, response: VercelResponse) {
       return appStatus(request, response);
     case 'app-logout':
       return appLogout(request, response);
+    case 'sheets-start':
+      return sheetsStart(request, response);
     case 'sso-geocampo':
       return ssoGeoCampo(request, response);
     default:

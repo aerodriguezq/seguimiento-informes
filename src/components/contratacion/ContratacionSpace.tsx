@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeft, FolderKanban } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import { ContratacionView } from './ContratacionView';
+import { RegresoGoogle, tomarRegresoGoogle } from './contratacionShared';
 
 interface ContratacionSpaceProps {
   projects: Project[];
@@ -19,6 +20,13 @@ const STORAGE_KEY = 'contratacionProjectId';
 // pantalla en Informes.
 export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, enabledProjectIds, isLoading, error, onGoHome }) => {
   const { user } = useAuth();
+  // Vuelta de Google tras dar permiso para leer la hoja: se retoma la
+  // importación donde iba.
+  const [regreso, setRegreso] = useState<RegresoGoogle | null>(null);
+  useEffect(() => {
+    const result = tomarRegresoGoogle();
+    if (result) setRegreso(result);
+  }, []);
   const [selectedId, setSelectedId] = useState(() => {
     try { return localStorage.getItem(STORAGE_KEY) || ''; } catch { return ''; }
   });
@@ -44,7 +52,7 @@ export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, 
       return <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-teal-600" />;
     }
     if (current) {
-      return <ContratacionView key={current.id} currentProject={current} projects={projects} enabledProjectIds={enabledProjectIds} />;
+      return <ContratacionView key={current.id} currentProject={current} projects={projects} enabledProjectIds={enabledProjectIds} regresoGoogle={regreso} onRegresoUsado={() => setRegreso(null)} />;
     }
     if (available.length === 0) {
       return (

@@ -30,6 +30,18 @@ export async function listSheetTabs(accessToken: string, spreadsheetId: string):
   return (payload.sheets || []).map((s) => ({ id: String(s.properties.sheetId), name: s.properties.title }));
 }
 
+// Nombre del archivo + pestañas, solo con permiso de lectura de hojas (sin Drive).
+export async function getSpreadsheetInfo(accessToken: string, spreadsheetId: string): Promise<{ title: string; tabs: SheetTab[] }> {
+  const payload = await sheetsRequest<{ properties: { title: string }; sheets?: Array<{ properties: { sheetId: number; title: string } }> }>(
+    accessToken,
+    `${spreadsheetId}?fields=properties.title,sheets.properties`,
+  );
+  return {
+    title: payload.properties?.title ?? '',
+    tabs: (payload.sheets || []).map((s) => ({ id: String(s.properties.sheetId), name: s.properties.title })),
+  };
+}
+
 // Encuentra el título real de una pestaña a partir de su gid (Apps Script identifica
 // las pestañas por gid en la URL, pero la API de Sheets necesita el título para leerla).
 export async function getSheetTitleByGid(accessToken: string, spreadsheetId: string, gid: string | number): Promise<string> {

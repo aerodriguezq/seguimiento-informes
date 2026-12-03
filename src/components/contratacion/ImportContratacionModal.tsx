@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, FileSpreadsheet, Link2, Upload, X } from 'lucide-react';
 import { Project } from '../../types';
-import { contratacionRequest, fmtPeriodo } from './contratacionShared';
+import { ContratacionError, RegresoGoogle, contratacionRequest, fmtPeriodo, irAPermisoGoogle } from './contratacionShared';
+import { useAuth } from '../../auth/AuthContext';
 import { leerArchivo } from './contratacionExcel';
 import type { PlantillaLeida } from '../../../server/contratacion-plantilla';
 
 interface ImportContratacionModalProps {
   projects: Project[]; // solo los que tienen Contratación activa
   currentProjectId: string;
+  regresoGoogle: RegresoGoogle | null; // vuelta de Google tras pedir permiso
   onClose: () => void;
   onImported: (projectId: string) => Promise<void>;
 }
@@ -22,13 +24,21 @@ interface Plan {
   omitidas: string[];
 }
 
+const MENSAJES_REGRESO: Record<string, (email: string) => string> = {
+  cancelado: () => 'No se dio el permiso para leer hojas. Sin él no se puede importar desde Google Sheets.',
+  'otra-cuenta': (email) => `Elegiste otra cuenta de Google. Usa ${email}, la misma con la que iniciaste sesión.`,
+};
+
 type Fuente = 'sheets' | 'excel';
 const INPUT = 'w-full rounded-lg border border-slate-200 px-2.5 py-2 outline-none focus:border-teal-600';
 
-export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = ({ projects, currentProjectId, onClose, onImported }) => {
-  const [projectId, setProjectId] = useState(projects.some((p) => p.id === currentProjectId) ? currentProjectId : '');
+export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = ({ projects, currentProjectId, regresoGoogle, onClose, onImported }) => {
+  const { user } = useAuth();
+  const initialProjectId = regresoGoogle?.projectId ?? currentProjectId;
+  const [projectId, setProjectId] = useState(projects.some((p) => p.id === initialProjectId) ? initialProjectId : '');
   const [fuente, setFuente] = useState<Fuente>('sheets');
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useState(regresoGoogle?.url ?? '');
+  const [needsGoogle, setNeedsGoogle] = useState(false);
   const [hoja, setHoja] = useState<{ url: string; nombre: string } | null>(null);
   const [fileName, setFileName] = useState('');
   const [periodo, setPeriodo] = useState('');
@@ -45,17 +55,18 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
     setPlan(null);
     setFileName('');
     setError('');
+    setNeedsGoogle(false);
   };
 
   // Enlace guardado del proyecto. Si no se puede consultar, se pega a mano.
   useEffect(() => {
     setHoja(null);
-    setUrl('');
+    setUrl(regresoGoogle && projectId === regresoGoogle.projectId ? regresoGoogle.url : '');
     if (!projectId) return;
     contratacionRequest<{ url: string; nombre: string } | null>('GET', { kind: 'contratacionHoja', projectId })
       .then((saved) => {
         if (!saved || projectRef.current !== projectId) return;
-        setHoja(saved);
+        setHoja((prev) => prev ?? saved);
         setUrl((prev) => prev || saved.url);
       })
       .catch(() => {});
@@ -67,14 +78,14 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
     try {
       await action();
     } catch (err) {
-      setError(err instanceof Error && err.message ? err.message : fallback);
+      if (err instanceof ContratacionError && err.needsGoogle) setNeedsGoogle(true);
+      else setError(err instanceof Error && err.message ? err.message : fallback);
     } finally {
       setIsBusy(false);
     }
   };
 
-  const handleLeerHoja = (event: React.FormEvent) => {
-    event.preventDefault();
+  const leerHoja = () => {
     resetLectura();
     void run(async () => {
       const data = await contratacionRequest<PlantillaLeida & { url: string; nombre: string }>('POST', {}, {
@@ -85,6 +96,15 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
       setPlantilla(data);
     }, 'No fue posible leer la hoja.');
   };
+
+  // Al volver de Google con el permiso se lee la hoja de una vez; si no lo
+  // dio, se explica y puede reintentar.
+  useEffect(() => {
+    if (!regresoGoogle || !projectId) return;
+    if (regresoGoogle.resultado === 'ok') leerHoja();
+    else setError(MENSAJES_REGRESO[regresoGoogle.resultado]?.(user.email) ?? 'No fue posible completar el permiso con Google. Intenta de nuevo.');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const handleFile = (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -145,7 +165,7 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
               </div>
 
               {fuente === 'sheets' ? (
-                <form onSubmit={handleLeerHoja} className="space-y-1">
+                <form onSubmit={(e) => { e.preventDefault(); leerHoja(); }} className="space-y-1">
                   <label htmlFor="contratacion-hoja-url" className="font-semibold text-slate-700">Enlace de Google Sheets</label>
                   <div className="flex gap-2">
                     <input id="contratacion-hoja-url" type="url" required value={url} onChange={(e) => { setUrl(e.target.value); resetLectura(); }} placeholder="https://docs.google.com/spreadsheets/d/…" className={INPUT} />
@@ -156,7 +176,13 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
                   {hoja && hoja.url === url ? (
                     <a href={hoja.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-teal-700 hover:underline">{hoja.nombre || 'Abrir hoja'} <ExternalLink className="h-3 w-3" /></a>
                   ) : (
-                    <p className="text-slate-500">Debe estar compartida con la cuenta de Google conectada en Fuentes Drive. El enlace queda guardado para este proyecto.</p>
+                    <p className="text-slate-500">Se lee con tu cuenta, {user.email}. El enlace queda guardado para este proyecto.</p>
+                  )}
+                  {needsGoogle && (
+                    <div className="!mt-3 space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3 text-slate-700">
+                      <p>Google te pedirá permiso para leer tus hojas con <strong>{user.email}</strong>. Es solo de lectura y al terminar vuelves a esta ventana.</p>
+                      <button type="button" onClick={() => irAPermisoGoogle(projectId, url.trim())} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800">Continuar con Google</button>
+                    </div>
                   )}
                 </form>
               ) : (
