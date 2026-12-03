@@ -18,6 +18,7 @@ const MODULE_DEFAULT_LEVEL: Record<string, 'none' | 'view' | 'edit'> = {
   peticiones: 'edit',
   file_cleaner: 'none',
   performance: 'none',
+  contratacion: 'none',
 };
 
 export async function isAdminRequest(request: { headers: { cookie?: string } }, sql: SqlClient): Promise<boolean> {
@@ -46,19 +47,27 @@ export async function canEditModuleRequest(
   sql: SqlClient,
   moduleKey: string,
 ): Promise<boolean> {
+  return (await getModuleLevelRequest(request, sql, moduleKey)) === 'edit';
+}
+
+// Para módulos con datos personales (p.ej. Contratación: cédulas, celulares,
+// honorarios) también hay que exigir permiso para LEER, no solo para editar.
+export async function getModuleLevelRequest(
+  request: { headers: { cookie?: string } },
+  sql: SqlClient,
+  moduleKey: string,
+): Promise<'none' | 'view' | 'edit'> {
   const sessionId = readCookie(request, 'app_session');
-  if (!sessionId) return false;
+  if (!sessionId) return 'none';
   const [row] = (await sql`
     SELECT u.es_admin AS "isAdmin", u.permisos AS permissions
     FROM app_sesiones s
     JOIN usuarios_autorizados u ON u.email = s.email
     WHERE s.session_id = ${sessionId} AND s.expires_at > NOW() AND u.activo = TRUE
   `) as any[];
-  if (!row) return false;
-  if (row.isAdmin) return true;
-  const storedLevel = (row.permissions ?? {})[moduleKey];
-  const level = storedLevel ?? MODULE_DEFAULT_LEVEL[moduleKey] ?? 'edit';
-  return level === 'edit';
+  if (!row) return 'none';
+  if (row.isAdmin) return 'edit';
+  return (row.permissions ?? {})[moduleKey] ?? MODULE_DEFAULT_LEVEL[moduleKey] ?? 'edit';
 }
 
 // Para los pasos de flujo "requiere revisión": necesitamos saber QUIÉN está

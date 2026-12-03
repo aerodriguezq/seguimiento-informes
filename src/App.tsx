@@ -49,6 +49,8 @@ import { DriveLinksView } from './components/drive/DriveLinksView';
 import { UsersManagementView, AuthorizedUser, SweepConfig, EmailLogEntry } from './components/users/UsersManagementView';
 import { FileCleanerView } from './components/files/FileCleanerView';
 import { PerformanceView } from './components/metrics/PerformanceView';
+import { ContratacionView } from './components/contratacion/ContratacionView';
+import { contratacionRequest } from './components/contratacion/contratacionShared';
 import { useAuth } from './auth/AuthContext';
 import { CheckCircle2, Info, X } from 'lucide-react';
 
@@ -66,6 +68,7 @@ const MODULE_ROUTES: Record<ActiveModule, string> = {
   users: '/usuarios',
   file_cleaner: '/limpieza-archivos',
   performance: '/rendimiento',
+  contratacion: '/contratacion',
   config_home: '/configuracion',
 };
 
@@ -351,6 +354,17 @@ export default function App() {
   // devuelva a la pantalla de tarjetas -- se valida contra la lista real de
   // proyectos accesibles una vez carga el workspace (ver loadWorkspace).
   const [currentProjectId, setCurrentProjectIdRaw] = useState<string>('');
+  // Proyectos donde un admin activó la ventana de Contratación. null = aún
+  // cargando. Si la consulta falla (p.ej. migración 060 sin ejecutar) queda
+  // vacío: la ventana no aparece y el resto de la app sigue igual.
+  const [contratacionProjectIds, setContratacionProjectIds] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!canView('contratacion')) return;
+    contratacionRequest<string[]>('GET', { kind: 'contratacionProyectos' })
+      .then(setContratacionProjectIds)
+      .catch(() => setContratacionProjectIds([]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const selectProject = (projId: string) => {
     setCurrentProjectIdRaw(projId);
     try { localStorage.setItem('currentProjectId', projId); } catch { /* localStorage puede no estar disponible */ }
@@ -1204,6 +1218,17 @@ export default function App() {
     }
   };
 
+  const handleToggleProjectContratacion = async (projectId: string) => {
+    const active = !contratacionProjectIds?.includes(projectId);
+    try {
+      await contratacionRequest('PATCH', {}, { kind: 'contratacionProyectos', data: { projectId: Number(projectId), active } });
+      setContratacionProjectIds((prev) => [...(prev ?? []).filter((id) => id !== projectId), ...(active ? [projectId] : [])]);
+      showToast(active ? 'Contratación activada en este proyecto.' : 'Contratación desactivada. El personal y las cuentas se conservan.', 'info');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'No fue posible guardar el cambio.', 'info');
+    }
+  };
+
   // Decide si un proyecto aparece en la pantalla de tarjetas tras iniciar
   // sesión -- desactivarlo no saca a nadie que ya lo tenga abierto, solo lo
   // oculta la próxima vez que alguien elija proyecto.
@@ -1929,6 +1954,7 @@ export default function App() {
         projects={projects}
         reports={reports}
         isCurrentProjectSuspended={isCurrentProjectSuspended}
+        isContratacionActive={Boolean(contratacionProjectIds?.includes(currentProjectId))}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onGoHome={() => { setSpace('hub'); navigate('/dashboard'); }}
@@ -2051,6 +2077,8 @@ export default function App() {
               onSelectReport={handleNavigateToReport}
               onToggleProjectAutoAlerts={handleToggleProjectAutoAlerts}
               onToggleProjectActive={handleToggleProjectActive}
+              isContratacionActive={Boolean(contratacionProjectIds?.includes(currentProject.id))}
+              onToggleProjectContratacion={handleToggleProjectContratacion}
               onUpdateProjectApplicableTypes={handleUpdateProjectApplicableTypes}
               onUpdateProjectVigencia={handleUpdateProjectVigencia}
               onUpdateProjectInfo={handleUpdateProjectInfo}
@@ -2105,6 +2133,10 @@ export default function App() {
 
           {!isLoadingWorkspace && !workspaceError && activeModule === 'seguimiento' && (
             <SeguimientoModule currentProjectId={currentProjectId} />
+          )}
+
+          {!isLoadingWorkspace && !workspaceError && activeModule === 'contratacion' && (
+            <ContratacionView currentProject={currentProject} projects={projects} enabledProjectIds={contratacionProjectIds} />
           )}
 
           {!isLoadingWorkspace && !workspaceError && activeModule === 'peticiones' && (

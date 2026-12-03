@@ -5,6 +5,7 @@ import { ensureDriveFolder, uploadDriveFile, extractDriveFolderId, getConnectedA
 import { logEmailSend } from '../server/email-log.js';
 import { toClientErrorMessage } from '../server/errors.js';
 import { withApiMetrics } from '../server/metrics.js';
+import { handleContratacion, isContratacionKind } from '../server/contratacion.js';
 
 // fecha_plazo_respuesta siempre se recalcula a partir de fecha_radicacion +
 // plazo_respuesta (días calendario) — es un dato derivado, no editable a mano.
@@ -207,6 +208,13 @@ async function handler(
 
     const { neon } = await import('@neondatabase/serverless');
     const sql = neon(databaseUrl);
+
+    // Contratación y cuentas de cobro: toda su lógica vive en
+    // server/contratacion.ts; acá solo se despacha (tope de 12 funciones).
+    const contratacionKind = request.method === 'GET' || request.method === 'DELETE' ? request.query.kind : request.body?.kind;
+    if (isContratacionKind(contratacionKind)) {
+      return await handleContratacion(request, response, sql, contratacionKind);
+    }
 
     if (request.method === 'DELETE') {
       if (request.query.kind === 'peticion') {

@@ -1,0 +1,131 @@
+// Tipos y utilidades de Contratación. Las opciones son las mismas listas
+// desplegables de la plantilla de Excel (y de los CHECK de la migración 060).
+
+export const DOCUMENTOS_OPCIONES = ['Sí', 'No', 'Pendiente'] as const;
+
+export const ESTADOS_CUENTA = [
+  'Pendiente por radicar',
+  'Recibida',
+  'En revisión',
+  'Devuelta con observaciones',
+  'Corregida / recibida de nuevo',
+  'Aprobada',
+  'Enviada a pago',
+  'Pagada',
+] as const;
+
+export interface CuentaCobro {
+  id: string;
+  contratistaId: string;
+  numero: number;
+  periodo: string; // YYYY-MM
+  estado: string;
+  fechaRecepcion: string | null;
+  fechaDevolucion: string | null;
+  motivoDevolucion: string;
+  fechaRecepcionCorregida: string | null;
+  fechaAprobacion: string | null;
+  fechaEnvioPago: string | null;
+  observaciones: string;
+}
+
+export interface Contratista {
+  id: string;
+  projectId: string;
+  numero: number;
+  nombres: string;
+  apellidos: string;
+  cedula: string;
+  celular: string;
+  celular2: string;
+  cargo: string;
+  municipio: string;
+  honorarios: number | null;
+  fechaSolicitudDocumentos: string | null;
+  documentosCompletos: string;
+  fechaSolicitudJuridica: string | null;
+  fechaRecepcionContrato: string | null;
+  numeroContrato: string;
+  fechaInicio: string | null;
+  observaciones: string;
+  cuentas: CuentaCobro[]; // de la más reciente a la más antigua
+}
+
+export const ESTADO_STYLE: Record<string, string> = {
+  'Pendiente por radicar': 'bg-slate-100 text-slate-700 border-slate-200',
+  'Recibida': 'bg-sky-50 text-sky-800 border-sky-200',
+  'En revisión': 'bg-amber-50 text-amber-800 border-amber-200',
+  'Devuelta con observaciones': 'bg-rose-50 text-rose-700 border-rose-200',
+  'Corregida / recibida de nuevo': 'bg-violet-50 text-violet-800 border-violet-200',
+  'Aprobada': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  'Enviada a pago': 'bg-teal-50 text-teal-800 border-teal-200',
+  'Pagada': 'bg-teal-700 text-white border-teal-700',
+};
+
+export const DOCUMENTOS_STYLE: Record<string, string> = {
+  'Sí': 'bg-emerald-50 text-emerald-800 border-emerald-200',
+  'No': 'bg-rose-50 text-rose-700 border-rose-200',
+  'Pendiente': 'bg-amber-50 text-amber-800 border-amber-200',
+};
+
+type FechaCuenta = 'fechaRecepcion' | 'fechaDevolucion' | 'fechaRecepcionCorregida' | 'fechaAprobacion' | 'fechaEnvioPago';
+
+const FECHA_POR_ESTADO: Record<string, FechaCuenta> = {
+  'Recibida': 'fechaRecepcion',
+  'Devuelta con observaciones': 'fechaDevolucion',
+  'Corregida / recibida de nuevo': 'fechaRecepcionCorregida',
+  'Aprobada': 'fechaAprobacion',
+  'Enviada a pago': 'fechaEnvioPago',
+};
+
+export function todayIso(): string {
+  return new Date().toLocaleDateString('en-CA');
+}
+
+// Al cambiar de estado se propone la fecha de hoy en la columna que
+// corresponde, solo si estaba vacía -- nunca pisa una fecha ya registrada.
+export function cambioDeEstado(cuenta: Pick<CuentaCobro, FechaCuenta>, estado: string): Partial<CuentaCobro> {
+  const campo = FECHA_POR_ESTADO[estado];
+  return campo && !cuenta[campo] ? { estado, [campo]: todayIso() } : { estado };
+}
+
+export function fmtDate(iso: string | null): string {
+  if (!iso) return '—';
+  const [y, m, d] = iso.split('-');
+  return `${d}/${m}/${y}`;
+}
+
+const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+
+export function fmtPeriodo(periodo: string): string {
+  const [y, m] = periodo.split('-');
+  return `${MESES[Number(m) - 1] ?? m} ${y}`;
+}
+
+export function fmtMoney(value: number | null): string {
+  return value === null ? '—' : `$ ${Math.round(value).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')}`;
+}
+
+export function fullName(c: { nombres: string; apellidos: string }): string {
+  return `${c.nombres} ${c.apellidos}`.trim();
+}
+
+export function normalizeText(value: unknown): string {
+  return String(value ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+// La cuenta que se muestra en la tabla: la del mes elegido o, sin mes, la
+// más reciente.
+export function cuentaVisible(c: Contratista, periodo: string): CuentaCobro | null {
+  return (periodo ? c.cuentas.find((cuenta) => cuenta.periodo === periodo) : c.cuentas[0]) ?? null;
+}
+
+export async function contratacionRequest<T = any>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', query: Record<string, string>, body?: unknown): Promise<T> {
+  const response = await fetch(`/api/catalogs${Object.keys(query).length ? `?${new URLSearchParams(query)}` : ''}`, {
+    method,
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  });
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(payload?.errors?.[0] || 'No fue posible completar la operación.');
+  return payload.data as T;
+}

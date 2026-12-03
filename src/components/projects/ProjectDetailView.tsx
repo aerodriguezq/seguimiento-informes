@@ -75,6 +75,8 @@ interface ProjectDetailViewProps {
   onSelectReport: (reportId: string) => void;
   onToggleProjectAutoAlerts: (projectId: string) => void;
   onToggleProjectActive: (projectId: string) => void;
+  isContratacionActive: boolean;
+  onToggleProjectContratacion: (projectId: string) => void;
   onUpdateProjectApplicableTypes: (projectId: string, newTypeIds: string[]) => void;
   onToggleAlertRuleActive: (alertId: string) => void;
   onAddNewAlertRule: (draft: {
@@ -145,6 +147,8 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
   onSelectReport,
   onToggleProjectAutoAlerts,
   onToggleProjectActive,
+  isContratacionActive,
+  onToggleProjectContratacion,
   onUpdateProjectApplicableTypes,
   onToggleAlertRuleActive,
   onAddNewAlertRule,
@@ -907,6 +911,38 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   <span
                     className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
                       project.active ? 'translate-x-4' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            )}
+
+            {/* Muestra la ventana de Contratación en el menú de este proyecto */}
+            {user?.isAdmin && (
+              <div className="flex items-center gap-2.5 px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+                <div className="text-left">
+                  <span className="text-[11px] text-slate-500 block leading-tight">
+                    Contratación
+                  </span>
+                  <span className="text-xs font-bold text-slate-800">
+                    {isContratacionActive ? 'Activada' : 'Desactivada'}
+                  </span>
+                </div>
+                <button
+                  id="toggle-project-contratacion-btn"
+                  type="button"
+                  role="switch"
+                  aria-checked={isContratacionActive}
+                  aria-label="Contratación en este proyecto"
+                  onClick={() => onToggleProjectContratacion(project.id)}
+                  className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                    isContratacionActive ? 'bg-indigo-600' : 'bg-slate-300'
+                  }`}
+                  title={isContratacionActive ? 'Ocultar Contratación en este proyecto' : 'Mostrar Contratación en este proyecto'}
+                >
+                  <span
+                    className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
+                      isContratacionActive ? 'translate-x-4' : 'translate-x-0'
                     }`}
                   />
                 </button>
