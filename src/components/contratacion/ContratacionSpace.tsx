@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { ChevronDown, FolderKanban } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import { ContratacionView } from './ContratacionView';
-import { ContratacionSidebar, EstadoSistema, UserMenu } from './ContratacionShell';
+import { ContratacionSidebar, EstadoSistema, Seccion, UserMenu } from './ContratacionShell';
 import { RegresoGoogle, tomarRegresoGoogle } from './contratacionShared';
 
 interface ContratacionSpaceProps {
@@ -12,9 +13,6 @@ interface ContratacionSpaceProps {
   isLoading: boolean;
   error: string | null;
   onGoHome: () => void;
-  onGoInformes: (() => void) | null; // null = sin permiso
-  onGoReportes: () => void;
-  onGoConfig: (() => void) | null;
 }
 
 const STORAGE_KEY = 'contratacionProjectId';
@@ -22,8 +20,12 @@ const STORAGE_KEY = 'contratacionProjectId';
 // Espacio propio de Contratación (tarjeta del hub), separado del shell de
 // Informes. Recuerda su proyecto aparte, para no cambiar el que está en
 // pantalla en Informes.
-export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, enabledProjectIds, isLoading, error, onGoHome, onGoInformes, onGoReportes, onGoConfig }) => {
+export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, enabledProjectIds, isLoading, error, onGoHome }) => {
   const { user } = useAuth();
+  // La sección va en la URL: recargar o volver atrás la conserva.
+  const [params, setParams] = useSearchParams();
+  const seccion: Seccion = params.get('seccion') === 'cuentas' ? 'cuentas' : 'personal';
+  const setSeccion = (next: Seccion) => { if (next !== seccion) setParams(next === 'cuentas' ? { seccion: 'cuentas' } : {}); };
   const [estado, setEstado] = useState<EstadoSistema>({ ok: true, at: null });
   const onLoaded = useCallback((ok: boolean) => setEstado((prev) => ({ ok, at: ok ? new Date() : prev.at })), []);
   // Vuelta de Google tras dar permiso para leer la hoja: se retoma la
@@ -56,7 +58,7 @@ export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, 
           <ChevronDown className="pointer-events-none absolute right-2.5 h-3.5 w-3.5 text-slate-500" />
         </label>
       )}
-      <UserMenu />
+      <UserMenu onGoHome={onGoHome} />
     </>
   );
 
@@ -73,7 +75,7 @@ export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, 
       return <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />;
     }
     if (current) {
-      return <ContratacionView key={current.id} currentProject={current} projects={projects} enabledProjectIds={enabledProjectIds} regresoGoogle={regreso} onRegresoUsado={() => setRegreso(null)} onLoaded={onLoaded} topBar={topBar} />;
+      return <ContratacionView key={current.id} currentProject={current} projects={projects} enabledProjectIds={enabledProjectIds} regresoGoogle={regreso} onRegresoUsado={() => setRegreso(null)} onLoaded={onLoaded} topBar={topBar} seccion={seccion} onSeccion={setSeccion} />;
     }
     if (available.length === 0) {
       return (
@@ -106,7 +108,7 @@ export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, 
   const showsView = !error && !isLoading && enabledProjectIds !== null && current;
   return (
     <div className="flex min-h-screen flex-col bg-gradient-to-br from-[#f4f8ff] to-[#e6effd] font-sans text-slate-900 antialiased lg:flex-row">
-      <ContratacionSidebar estado={estado} onGoHome={onGoHome} onGoInformes={onGoInformes} onGoReportes={onGoReportes} onGoConfig={onGoConfig} />
+      <ContratacionSidebar estado={estado} seccion={seccion} onSeccion={setSeccion} onGoHome={onGoHome} />
       <main className="min-w-0 flex-1 px-3 pb-3 pt-2.5 sm:px-5">
         {!showsView && <div className="mb-6 flex justify-end">{topBar}</div>}
         {renderContent()}

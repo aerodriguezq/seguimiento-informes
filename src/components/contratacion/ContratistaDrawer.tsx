@@ -3,6 +3,7 @@ import { CheckCircle2, Plus, Trash2, X } from 'lucide-react';
 import { CurrencyInput } from '../common/CurrencyInput';
 import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
 import { DateInput, Field, INPUT } from './contratacionFields';
+import { Seccion } from './ContratacionShell';
 import { Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, contratacionRequest, fmtPeriodo, fullName, todayIso } from './contratacionShared';
 
 const EMPTY_PERSONA = {
@@ -16,17 +17,18 @@ function pickForm<T extends Record<string, string>>(empty: T, source: object): T
   return Object.fromEntries(Object.keys(empty).map((key) => [key, String((source as any)[key] ?? '')])) as T;
 }
 
-export type FichaTab = 'datos' | 'contratacion' | 'cuentas';
+type FichaTab = 'datos' | 'contratacion';
 
 export interface CuentaDraft { id: string | null; form: Partial<CuentaForm>; foco?: string }
 
 interface ContratistaDrawerProps {
   contratista: Contratista | null; // null = persona nueva
   projectId: string;
+  seccion: Seccion; // la ficha muestra la persona o sus cuentas, nunca ambas
   canEdit: boolean;
+  canDelete: boolean; // solo administradores
   cargos: string[];
   municipios: string[];
-  initialTab?: FichaTab;
   initialCuenta?: CuentaDraft; // abre directo una cuenta en edición
   initialNotice?: string;
   onClose: () => void;
@@ -36,15 +38,22 @@ interface ContratistaDrawerProps {
 }
 
 export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
-  contratista, projectId, canEdit, cargos, municipios, initialTab, initialCuenta, initialNotice, onClose, onCreated, onDelete, onChanged,
+  contratista, projectId, seccion, canEdit, canDelete, cargos, municipios, initialCuenta, initialNotice, onClose, onCreated, onDelete, onChanged,
 }) => {
   const [form, setForm] = useState<PersonaForm>(contratista ? pickForm(EMPTY_PERSONA, contratista) : EMPTY_PERSONA);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(initialNotice ?? '');
-  const [tab, setTab] = useState<FichaTab>(initialCuenta ? 'cuentas' : initialTab ?? 'datos');
-  const [editing, setEditing] = useState<CuentaDraft | null>(initialCuenta ?? null);
+  const [tab, setTab] = useState<FichaTab>('datos');
+  const [editing, setEditingRaw] = useState<CuentaDraft | null>(initialCuenta ?? null);
+  // Abrir una cuenta para editarla no es un cambio; proponer un estado sí.
+  const [cuentaTouched, setCuentaTouched] = useState(Boolean(initialCuenta?.id && Object.keys(initialCuenta.form).length));
+  const setEditing = (draft: CuentaDraft | null) => {
+    setEditingRaw(draft);
+    setCuentaTouched(Boolean(draft?.id && Object.keys(draft.form).length));
+  };
+  const verCuentas = seccion === 'cuentas' && contratista !== null;
 
   const set = (key: keyof PersonaForm) => (value: string) => {
     setIsDirty(true);
@@ -53,7 +62,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   };
 
   const handleClose = () => {
-    if ((isDirty || editing) && !window.confirm('Hay cambios sin guardar. ¿Cerrar de todas formas?')) return;
+    if ((isDirty || (editing && cuentaTouched)) && !window.confirm('Hay cambios sin guardar. ¿Cerrar de todas formas?')) return;
     onClose();
   };
 
@@ -132,28 +141,27 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           <div className="min-w-0">
             <h3 className="truncate text-sm font-bold text-slate-900">{contratista ? fullName(contratista) : 'Nuevo contratista'}</h3>
             <p className="truncate text-[11px] text-slate-500">
-              {contratista ? `No. ${contratista.numero} · ${contratista.cargo || 'Sin cargo'} · ${contratista.municipio || 'Sin municipio'}` : 'Las cuentas de cobro se agregan después de guardar.'}
+              {contratista ? `No. ${contratista.numero} · ${contratista.cargo || 'Sin cargo'} · ${contratista.municipio || 'Sin municipio'}` : 'Sus cuentas de cobro se llevan aparte, en Cuentas de cobro.'}
             </p>
           </div>
           <button type="button" onClick={handleClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
         </div>
 
-        <div className="flex gap-1 overflow-x-auto border-b border-slate-100 px-4 pt-2" role="tablist" aria-label="Información de la persona">
+        {!verCuentas && <div className="flex gap-1 overflow-x-auto border-b border-slate-100 px-4 pt-2" role="tablist" aria-label="Información de la persona">
           {([
             ['datos', 'Datos personales'],
             ['contratacion', 'Proceso de contratación'],
-            ...(contratista ? [['cuentas', `Cuentas de cobro (${contratista.cuentas.length})`]] : []),
           ] as [FichaTab, string][]).map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`whitespace-nowrap border-b-2 px-3 py-2 text-xs font-semibold ${tab === key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
           ))}
-        </div>
+        </div>}
 
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {notice && <p className="flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800" role="status"><CheckCircle2 className="h-3.5 w-3.5 shrink-0" /> {notice}</p>}
           {error && <p className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700" role="alert">{error}</p>}
 
           {/* Las pestañas se ocultan, no se desmontan: cambiar de pestaña no pierde lo escrito. */}
-          <form id="contratista-form" onSubmit={handleSave} noValidate className={tab === 'cuentas' ? 'hidden' : ''}>
+          {!verCuentas && <form id="contratista-form" onSubmit={handleSave} noValidate>
             <fieldset disabled={!canEdit || isSaving}>
               <Section title="Datos del contratista" hidden={tab !== 'datos'}>
                 <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
@@ -190,10 +198,10 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 </Field>
               </Section>
             </fieldset>
-          </form>
+          </form>}
 
-          {contratista && (
-            <section className={`space-y-2.5 ${tab === 'cuentas' ? '' : 'hidden'}`}>
+          {verCuentas && (
+            <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Cuentas de cobro</h4>
                 {canEdit && !editing && (
@@ -208,7 +216,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
               </div>
 
               {editing && !editing.id && (
-                <CuentaEditor initial={{ ...EMPTY_CUENTA, ...editing.form }} foco="" isSaving={isSaving} onCancel={() => setEditing(null)} onSave={(cuenta) => handleSaveCuenta(null, cuenta)} />
+                <CuentaEditor initial={{ ...EMPTY_CUENTA, ...editing.form }} foco="" isSaving={isSaving} onTouched={() => setCuentaTouched(true)} onCancel={() => setEditing(null)} onSave={(cuenta) => handleSaveCuenta(null, cuenta)} />
               )}
               {contratista.cuentas.length === 0 && !editing && <p className="text-xs text-slate-500">Aún no tiene cuentas de cobro.</p>}
 
@@ -219,6 +227,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     initial={{ ...pickForm(EMPTY_CUENTA, cuenta), ...editing.form }}
                     foco={editing.foco ?? ''}
                     isSaving={isSaving}
+                    onTouched={() => setCuentaTouched(true)}
                     onCancel={() => setEditing(null)}
                     onSave={(next) => handleSaveCuenta(cuenta.id, next)}
                   />
@@ -227,6 +236,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     key={cuenta.id}
                     cuenta={cuenta}
                     canEdit={canEdit && !editing && !isSaving}
+                    canDelete={canDelete}
                     defaultOpen={i === 0}
                     onEdit={(next, foco) => { setNotice(''); setEditing({ id: cuenta.id, form: next, foco }); }}
                     onDelete={() => void handleDeleteCuenta(cuenta)}
@@ -239,16 +249,16 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
 
         {canEdit && (
           <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-5 py-3">
-            {contratista ? (
+            {contratista && canDelete && !verCuentas ? (
               <button type="button" onClick={handleDelete} disabled={isSaving} className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 disabled:opacity-50">
                 <Trash2 className="h-3.5 w-3.5" /> Eliminar persona
               </button>
             ) : <span />}
             <div className="flex gap-2">
               <button type="button" onClick={handleClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cerrar</button>
-              <button type="submit" form="contratista-form" hidden={tab === 'cuentas' && !isDirty} disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">
+              {!verCuentas && <button type="submit" form="contratista-form" disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">
                 {contratista ? 'Guardar datos' : 'Crear contratista'}
-              </button>
+              </button>}
             </div>
           </div>
         )}
