@@ -28,6 +28,26 @@ import { toClientErrorMessage } from '../../server/errors.js';
 
 type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 
+// Varias lecturas de este archivo (Seguimiento y los subrecursos de
+// proyecto) solo exigían que projectId/seguimientoId fuera un número
+// válido, nunca que el usuario tuviera sesión ni acceso a ESE proyecto --
+// con ids secuenciales, cualquiera podía recorrerlos a mano. Mismo criterio
+// que getAccessibleProjectIds en todo el resto de la app.
+async function hasProjectAccess(request: VercelRequest, sql: SqlClient, projectId: number): Promise<boolean> {
+  const accessibleIds = await getAccessibleProjectIds(request, sql);
+  return accessibleIds === 'all' || accessibleIds.includes(projectId);
+}
+
+// Para las lecturas que solo reciben seguimientoId (no projectId directo):
+// resuelve a qué proyecto pertenece esa hoja de seguimiento y aplica el
+// mismo criterio de acceso. true también cuando la hoja no existe --- el
+// 404/400 correspondiente lo sigue emitiendo cada handler.
+async function hasSeguimientoAccess(request: VercelRequest, sql: SqlClient, seguimientoId: number): Promise<boolean> {
+  const [row] = (await sql`SELECT proyecto_id AS "projectId" FROM seguimiento_config WHERE seguimiento_id = ${seguimientoId}`) as any[];
+  if (!row?.projectId) return true;
+  return hasProjectAccess(request, sql, Number(row.projectId));
+}
+
 // Cuando una hoja de Seguimiento queda ligada a un informe mensual ya
 // entregado, su link queda también como adjunto de ESE informe -- mismo
 // patrón que ya usan los adjuntos automáticos en api/reports.ts (acción
@@ -526,11 +546,12 @@ async function handler(
     // Seguimiento, pero sumado entre todos los proyectos que tengan KPIs.
     if (request.method === 'GET' && request.query.seguimiento === 'kpisResumen') {
       const kpiProjectId = request.query.projectId ? Number(request.query.projectId) : null;
-      if (kpiProjectId !== null) {
-        const accessibleIds = await getAccessibleProjectIds(request, sql);
-        if (accessibleIds !== 'all' && !accessibleIds.includes(kpiProjectId)) {
-          return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
-        }
+      const kpiAccessibleIds = await getAccessibleProjectIds(request, sql);
+      if (kpiAccessibleIds !== 'all' && kpiAccessibleIds.length === 0) {
+        return response.status(401).json({ data: null, meta: {}, errors: ['Debes iniciar sesión para ver los KPIs.'] });
+      }
+      if (kpiProjectId !== null && kpiAccessibleIds !== 'all' && !kpiAccessibleIds.includes(kpiProjectId)) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const kpiRows = (await sql`
         SELECT tipo, SUM(total) AS total, SUM(avance) AS avance
@@ -551,6 +572,9 @@ async function handler(
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
       }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
+      }
       const sheets = await listSeguimientoSheets(sql, projectId);
       return response.status(200).json({ data: sheets, meta: { total: sheets.length }, errors: [] });
     }
@@ -565,8 +589,11 @@ async function handler(
         return response.status(400).json({ data: null, meta: {}, errors: ['El id de la hoja de seguimiento es obligatorio.'] });
       }
       const [config] = (await sql`
-        SELECT spreadsheet_id AS "spreadsheetId" FROM seguimiento_config WHERE seguimiento_id = ${seguimientoId}
+        SELECT proyecto_id AS "projectId", spreadsheet_id AS "spreadsheetId" FROM seguimiento_config WHERE seguimiento_id = ${seguimientoId}
       `) as any[];
+      if (config?.projectId && !(await hasProjectAccess(request, sql, Number(config.projectId)))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
+      }
       if (!config?.spreadsheetId) {
         return response.status(400).json({ data: null, meta: {}, errors: ['Esta hoja todavía no tiene un archivo vinculado.'] });
       }
@@ -601,6 +628,9 @@ async function handler(
       if (!Number.isInteger(seguimientoId) || seguimientoId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id de la hoja de seguimiento es obligatorio.'] });
       }
+      if (!(await hasSeguimientoAccess(request, sql, seguimientoId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
+      }
       const data = await fetchSeguimiento(sql, seguimientoId);
       return response.status(200).json({ data, meta: {}, errors: [] });
     }
@@ -612,6 +642,9 @@ async function handler(
       const seguimientoId = Number(request.query.seguimientoId);
       if (!Number.isInteger(seguimientoId) || seguimientoId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id de la hoja de seguimiento es obligatorio.'] });
+      }
+      if (!(await hasSeguimientoAccess(request, sql, seguimientoId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const rows = (await sql`
         SELECT tipo, orden, actividad, descripcion, sub_actividad AS "subActividad", meta, unidad,
@@ -649,6 +682,9 @@ async function handler(
       const linea = typeof request.query.linea === 'string' ? request.query.linea : '';
       if (!Number.isInteger(seguimientoId) || seguimientoId <= 0 || !linea) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id de la hoja de seguimiento y la línea productiva son obligatorios.'] });
+      }
+      if (!(await hasSeguimientoAccess(request, sql, seguimientoId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const insumos = (await sql`
         SELECT insumo, unidad, componente, proceso, cantidad, beneficiarios,
@@ -905,6 +941,9 @@ async function handler(
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
       }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
+      }
       const rows = await sql`
         SELECT modificatorio_id AS id, proyecto_id AS "proyectoId", numero, tipo,
           TO_CHAR(fecha_inicial, 'YYYY-MM-DD') AS "fechaInicial", TO_CHAR(fecha_final, 'YYYY-MM-DD') AS "fechaFinal",
@@ -1005,6 +1044,9 @@ async function handler(
       const projectId = Number(request.query.projectId);
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
+      }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const rows = await sql`
         SELECT parte_id AS id, proyecto_id AS "proyectoId", numero, concepto, monto, porcentaje,
@@ -1108,6 +1150,9 @@ async function handler(
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
       }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
+      }
       const rows = await sql`
         SELECT aportante_id AS id, proyecto_id AS "proyectoId", nombre, monto
         FROM proyecto_aportantes WHERE proyecto_id = ${projectId}
@@ -1187,6 +1232,9 @@ async function handler(
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
       }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
+      }
       const rows = await sql`
         SELECT convenio_id AS id, proyecto_id AS "proyectoId", numero, nombre
         FROM proyecto_convenios WHERE proyecto_id = ${projectId}
@@ -1260,6 +1308,9 @@ async function handler(
       const projectId = Number(request.query.projectId);
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
+      }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const rows = await sql`
         SELECT pcp.participante_id AS id, pcp.convenio_id AS "convenioId", pcp.nombre, pcp.rol, pcp.valor
@@ -1342,6 +1393,9 @@ async function handler(
       const projectId = Number(request.query.projectId);
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
+      }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const rows = await sql`
         SELECT contrato_id AS id, proyecto_id AS "proyectoId", numero, nombre, contratante, contratista, valor
@@ -1428,6 +1482,9 @@ async function handler(
       if (!Number.isInteger(projectId) || projectId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del proyecto es obligatorio.'] });
       }
+      if (!(await hasProjectAccess(request, sql, projectId))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
+      }
       const rows = await sql`
         SELECT enlace_id AS id, proyecto_id AS "proyectoId", nombre, url
         FROM proyecto_enlaces WHERE proyecto_id = ${projectId}
@@ -1506,6 +1563,12 @@ async function handler(
     }
 
     if (request.method === 'DELETE') {
+      // A diferencia de todos los subrecursos de este archivo (modificatorios,
+      // convenios, contratos...), borrar el proyecto mismo no pedía ningún
+      // permiso -- cualquiera sin sesión podía borrar cualquier proyecto.
+      if (!(await canEditModuleRequest(request, sql, 'projects'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Proyectos.'] });
+      }
       const projectId = Number(request.query.id);
 
       if (!Number.isInteger(projectId) || projectId <= 0) {
@@ -1538,6 +1601,11 @@ async function handler(
     }
 
     if (request.method === 'PATCH') {
+      // Igual que el DELETE de arriba -- faltaba por completo el chequeo de
+      // permiso en el proyecto mismo (sí lo tenían todos sus subrecursos).
+      if (!(await canEditModuleRequest(request, sql, 'projects'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Proyectos.'] });
+      }
       const projectId = Number(request.body?.id);
       const hasStartDate = Object.prototype.hasOwnProperty.call(request.body ?? {}, 'startDate');
       const hasEndDate = Object.prototype.hasOwnProperty.call(request.body ?? {}, 'endDate');
@@ -1614,6 +1682,10 @@ async function handler(
     }
 
     if (request.method === 'POST') {
+      // Igual que arriba -- crear un proyecto nuevo no pedía ningún permiso.
+      if (!(await canEditModuleRequest(request, sql, 'projects'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Proyectos.'] });
+      }
       const { name, bpin, company, startDate, endDate } = request.body ?? {};
 
       if (

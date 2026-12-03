@@ -644,21 +644,31 @@ async function handler(request: VercelRequest, response: VercelResponse) {
 
     if (request.method === 'GET') {
       const alertsProjectId = request.query.projectId ? Number(request.query.projectId) : null;
-      if (alertsProjectId !== null) {
-        const accessibleIds = await getAccessibleProjectIds(request, sql);
-        if (accessibleIds !== 'all' && !accessibleIds.includes(alertsProjectId)) {
-          return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
-        }
+      // getAccessibleProjectIds devuelve [] solo cuando no hay sesión válida
+      // (igual que en /api/reports) -- antes, sin projectId, cualquiera sin
+      // login recibía TODAS las alertas de todos los proyectos.
+      const accessibleIds = await getAccessibleProjectIds(request, sql);
+      if (accessibleIds !== 'all' && accessibleIds.length === 0) {
+        return response.status(401).json({ data: null, meta: {}, errors: ['Debes iniciar sesión para ver las alertas.'] });
+      }
+      if (alertsProjectId !== null && accessibleIds !== 'all' && !accessibleIds.includes(alertsProjectId)) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const idRows = (await sql`
         SELECT alerta_id AS id FROM alertas
-        WHERE ${alertsProjectId === null} OR proyecto_id = ${alertsProjectId} OR proyecto_id IS NULL
+        WHERE (${alertsProjectId === null} OR proyecto_id = ${alertsProjectId} OR proyecto_id IS NULL)
+          AND (${accessibleIds === 'all'} OR proyecto_id = ANY(${accessibleIds === 'all' ? [] : accessibleIds}) OR proyecto_id IS NULL)
       `) as any[];
       const alerts = await fetchAlertsByIds(sql, idRows.map((r) => r.id));
       return response.status(200).json({ data: alerts, meta: { total: alerts.length }, errors: [] });
     }
 
     if (request.method === 'DELETE') {
+      // Antes faltaba por completo -- cualquiera sin sesión podía borrar
+      // cualquier alerta.
+      if (!(await canEditModuleRequest(request, sql, 'alerts'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Alertas.'] });
+      }
       const alertId = Number(request.query.alertId);
       if (!Number.isInteger(alertId) || alertId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id de la alerta es obligatorio.'] });
@@ -671,6 +681,11 @@ async function handler(request: VercelRequest, response: VercelResponse) {
     }
 
     if (request.method === 'PATCH') {
+      // Antes faltaba por completo -- cualquiera sin sesión podía editar
+      // cualquier alerta (incluidos sus destinatarios).
+      if (!(await canEditModuleRequest(request, sql, 'alerts'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Alertas.'] });
+      }
       const body = request.body ?? {};
       const alertId = Number(body.alertId);
       if (!Number.isInteger(alertId) || alertId <= 0) {
@@ -714,6 +729,11 @@ async function handler(request: VercelRequest, response: VercelResponse) {
 
     // POST
     if (request.body?.action === 'send') {
+      // Antes faltaba por completo -- cualquiera sin sesión podía hacer que
+      // la cuenta de Google conectada enviara un correo a quien quisiera.
+      if (!(await canEditModuleRequest(request, sql, 'alerts'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Alertas.'] });
+      }
       return handleSend(request, response, sql);
     }
 
@@ -760,6 +780,11 @@ async function handler(request: VercelRequest, response: VercelResponse) {
       }
     }
 
+    // Fallback POST (crear alerta): antes faltaba por completo -- cualquiera
+    // sin sesión podía crear alertas con destinatarios arbitrarios.
+    if (!(await canEditModuleRequest(request, sql, 'alerts'))) {
+      return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Alertas.'] });
+    }
     const { projectId, name, schedule, time, type, recipientIds } = request.body ?? {};
     if (!name || !Array.isArray(recipientIds) || recipientIds.length === 0) {
       return response.status(400).json({ data: null, meta: {}, errors: ['Nombre y al menos un destinatario son obligatorios.'] });
