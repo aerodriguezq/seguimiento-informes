@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { canEditModuleRequest, getAccessibleProjectIds } from '../server/admin-auth.js';
+import { canEditModuleRequest, getAccessibleProjectIds, getSessionUser } from '../server/admin-auth.js';
 import { sendEmail, confirmEmailSent, buildPeticionAssignedEmailHtml } from '../server/google-gmail.js';
 import { ensureDriveFolder, uploadDriveFile, extractDriveFolderId, getConnectedAccessToken } from '../server/google-drive.js';
 import { logEmailSend } from '../server/email-log.js';
@@ -358,6 +358,13 @@ async function handler(
         return response.status(200).json({ data: deletedRole[0], meta: {}, errors: [] });
       }
 
+      // Fallback del DELETE (ningún "kind" coincidió arriba): borra un paso
+      // de flujo por stepId. A diferencia de los demás DELETE de este mismo
+      // bloque, a este le faltaba el chequeo de permiso -- cualquiera sin
+      // sesión podía borrar pasos de tipo_informe_pasos.
+      if (!(await canEditModuleRequest(request, sql, 'lists'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Listas Maestras.'] });
+      }
       const stepId = Number(request.query.stepId);
       if (!Number.isInteger(stepId) || stepId <= 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['El id del paso es obligatorio.'] });
@@ -397,11 +404,16 @@ async function handler(
 
     if (request.method === 'GET' && request.query.kind === 'peticiones') {
       const peticionesProjectId = request.query.projectId ? Number(request.query.projectId) : null;
-      if (peticionesProjectId !== null) {
-        const accessibleIds = await getAccessibleProjectIds(request, sql);
-        if (accessibleIds !== 'all' && !accessibleIds.includes(peticionesProjectId)) {
-          return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
-        }
+      // getAccessibleProjectIds devuelve [] solo cuando no hay sesión válida
+      // (igual que en /api/reports) -- sin esto, cualquiera sin login podía
+      // pedir esta ruta sin projectId y recibir TODAS las peticiones
+      // (peticionario, correo de la persona asignada, observaciones, etc.).
+      const accessibleIds = await getAccessibleProjectIds(request, sql);
+      if (accessibleIds !== 'all' && accessibleIds.length === 0) {
+        return response.status(401).json({ data: null, meta: {}, errors: ['Debes iniciar sesión para ver las peticiones.'] });
+      }
+      if (peticionesProjectId !== null && accessibleIds !== 'all' && !accessibleIds.includes(peticionesProjectId)) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes acceso a ese proyecto.'] });
       }
       const rows = (await sql`
         SELECT p.peticion_id AS id, p.radicado, p.empresa_id AS "empresaId", COALESCE(e.nombre, '') AS "empresaName",
@@ -415,9 +427,12 @@ async function handler(
           p.documento_respuesta_nombre AS "documentoRespuestaNombre", p.documento_respuesta_drive_url AS "documentoRespuestaUrl",
           p.created_at AS "createdAt"
         FROM peticiones p LEFT JOIN empresas e ON e.empresa_id = p.empresa_id
-        WHERE ${peticionesProjectId === null} OR EXISTS (
+        WHERE (${peticionesProjectId === null} OR EXISTS (
           SELECT 1 FROM peticion_proyectos pp WHERE pp.peticion_id = p.peticion_id AND pp.proyecto_id = ${peticionesProjectId}
-        )
+        ))
+        AND (${accessibleIds === 'all'} OR EXISTS (
+          SELECT 1 FROM peticion_proyectos pp2 WHERE pp2.peticion_id = p.peticion_id AND pp2.proyecto_id = ANY(${accessibleIds === 'all' ? [] : accessibleIds})
+        ))
         ORDER BY COALESCE(p.fecha_radicacion, p.created_at::date) DESC, p.peticion_id DESC
       `) as any[];
       const responsableRows = (await sql`
@@ -437,7 +452,15 @@ async function handler(
     }
 
     if (request.method === 'GET') {
-      const isAdmin = await isAdminRequest(request, sql);
+      // Antes no se exigía sesión aquí: cualquiera que conociera la ruta
+      // recibía contactos de Listas Maestras con correo y teléfono sin
+      // iniciar sesión. isAdmin solo decidía qué extras incluir, nunca si
+      // se podía leer el catálogo en absoluto.
+      const session = await getSessionUser(request, sql);
+      if (!session) {
+        return response.status(401).json({ data: null, meta: {}, errors: ['Debes iniciar sesión para ver los catálogos.'] });
+      }
+      const isAdmin = session.isAdmin;
       const authorizedUsers = isAdmin
         ? await sql`
             SELECT u.email, u.nombre AS name, u.es_admin AS "isAdmin", u.activo AS active, u.permisos AS permissions,
@@ -696,6 +719,12 @@ async function handler(
       }
 
       if (body.kind === 'reportTypeStepOrder') {
+        // A diferencia de los demás "kind" de este mismo PATCH, a este le
+        // faltaba el chequeo de permiso -- cualquiera sin sesión podía
+        // reordenar los pasos de un flujo.
+        if (!(await canEditModuleRequest(request, sql, 'lists'))) {
+          return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Listas Maestras.'] });
+        }
         const stepId = Number(body.stepId);
         const direction = body.direction;
         if (!Number.isInteger(stepId) || stepId <= 0 || (direction !== 'up' && direction !== 'down')) {
@@ -1331,6 +1360,12 @@ async function handler(
     }
 
     if (kind === 'reportTypeStep') {
+      // A diferencia del PATCH de este mismo recurso (que sí lo exige),
+      // esta creación no pedía ningún permiso -- cualquiera sin sesión
+      // podía insertar pasos de flujo y enlazarlos a contactos.
+      if (!(await canEditModuleRequest(request, sql, 'lists'))) {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso de edición en Listas Maestras.'] });
+      }
       const { typeId, projectId, name, emailSubject, isFinal, requiresReview, contactIds, diaInicio, diaLimite, palabrasClave, principalContactId } = data ?? {};
       if (!typeId || !name || !emailSubject || !Array.isArray(contactIds) || contactIds.length === 0) {
         return response.status(400).json({ data: null, meta: {}, errors: ['Tipo de informe, nombre, asunto de correo y al menos un contacto son obligatorios.'] });
