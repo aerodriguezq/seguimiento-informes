@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const INPUT = 'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-teal-600 disabled:bg-slate-50 disabled:text-slate-500';
+export const INPUT = 'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500';
 
 export const Field: React.FC<{ label: string; wide?: boolean; children: React.ReactNode }> = ({ label, wide, children }) => (
   <label className={`block space-y-1 ${wide ? 'sm:col-span-2' : ''}`}>

@@ -144,7 +144,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
             ['contratacion', 'Proceso de contratación'],
             ...(contratista ? [['cuentas', `Cuentas de cobro (${contratista.cuentas.length})`]] : []),
           ] as [FichaTab, string][]).map(([key, label]) => (
-            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`whitespace-nowrap border-b-2 px-3 py-2 text-xs font-semibold ${tab === key ? 'border-teal-700 text-teal-800' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
+            <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`whitespace-nowrap border-b-2 px-3 py-2 text-xs font-semibold ${tab === key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
           ))}
         </div>
 
@@ -246,7 +246,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
             ) : <span />}
             <div className="flex gap-2">
               <button type="button" onClick={handleClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cerrar</button>
-              <button type="submit" form="contratista-form" hidden={tab === 'cuentas' && !isDirty} disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">
+              <button type="submit" form="contratista-form" hidden={tab === 'cuentas' && !isDirty} disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">
                 {contratista ? 'Guardar datos' : 'Crear contratista'}
               </button>
             </div>

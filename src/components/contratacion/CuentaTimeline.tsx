@@ -48,7 +48,7 @@ function situacionDe(paso: Paso, c: Datos, faltan: CampoCuenta[]): Situacion {
 
 const PUNTO: Record<Situacion, string> = {
   hecho: 'border-emerald-500 bg-emerald-500 text-white',
-  actual: 'border-teal-700 bg-teal-700 text-white ring-4 ring-teal-100',
+  actual: 'border-blue-600 bg-blue-600 text-white ring-4 ring-blue-100',
   falta: 'border-amber-500 bg-amber-50 text-amber-700',
   pendiente: 'border-slate-300 bg-white text-transparent',
 };
@@ -94,7 +94,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit,
           <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${ESTADO_STYLE[cuenta.estado]}`}>{cuenta.estado}</span>
           {canEdit && (
             <>
-              <button type="button" onClick={() => onEdit({}, '')} aria-label={`Editar cuenta de ${mes}`} className="text-slate-400 hover:text-teal-700"><Pencil className="h-3.5 w-3.5" /></button>
+              <button type="button" onClick={() => onEdit({}, '')} aria-label={`Editar cuenta de ${mes}`} className="text-slate-400 hover:text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
               <button type="button" onClick={onDelete} aria-label={`Eliminar cuenta de ${mes}`} className="text-slate-400 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
             </>
           )}
@@ -119,7 +119,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit,
                           type="button"
                           onClick={() => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado) as Partial<CuentaForm>) : {}, paso.fecha ?? '')}
                           aria-label={`${avanza ? 'Registrar' : fecha ? 'Editar' : 'Completar'} ${paso.titulo} de ${mes}`}
-                          className="text-[11px] font-semibold text-teal-700 hover:underline"
+                          className="text-[11px] font-semibold text-blue-600 hover:underline"
                         >
                           <span className="text-[11px]">{avanza ? 'Registrar' : fecha ? 'Editar' : 'Completar'}</span>
                         </button>
@@ -175,7 +175,7 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ initial, foco, isSav
   };
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); onSave(form); }} className="rounded-xl border border-teal-200 bg-teal-50/30 p-3 text-xs" aria-label="Editar cuenta de cobro">
+    <form onSubmit={(e) => { e.preventDefault(); onSave(form); }} className="rounded-xl border border-blue-200 bg-blue-50/30 p-3 text-xs" aria-label="Editar cuenta de cobro">
       <fieldset disabled={isSaving} className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
@@ -223,7 +223,7 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ initial, foco, isSav
       )}
       <div className="mt-3 flex justify-end gap-2">
         <button type="button" onClick={onCancel} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
-        <button type="submit" disabled={isSaving} className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">Guardar cuenta</button>
+        <button type="submit" disabled={isSaving} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">Guardar cuenta</button>
       </div>
     </form>
   );

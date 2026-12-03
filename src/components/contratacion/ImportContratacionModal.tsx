@@ -30,7 +30,7 @@ const MENSAJES_REGRESO: Record<string, (email: string) => string> = {
 };
 
 type Fuente = 'sheets' | 'excel';
-const INPUT = 'w-full rounded-lg border border-slate-200 px-2.5 py-2 outline-none focus:border-teal-600';
+const INPUT = 'w-full rounded-lg border border-slate-200 px-2.5 py-2 outline-none focus:border-blue-600';
 
 export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = ({ projects, currentProjectId, regresoGoogle, onClose, onImported }) => {
   const { user } = useAuth();
@@ -142,7 +142,7 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
       <div className="flex max-h-[90vh] w-full max-w-xl flex-col rounded-2xl bg-white shadow-xl">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <h3 className="flex items-center gap-2 text-sm font-bold text-slate-900">
-            <FileSpreadsheet className="h-4 w-4 text-teal-700" /> Importar personal
+            <FileSpreadsheet className="h-4 w-4 text-blue-600" /> Importar personal
           </h3>
           <button type="button" onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
         </div>
@@ -160,7 +160,7 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
 
               <div className="flex rounded-lg bg-slate-100 p-0.5" role="tablist" aria-label="Fuente">
                 {([['sheets', 'Google Sheets'], ['excel', 'Archivo Excel']] as [Fuente, string][]).map(([key, label]) => (
-                  <button key={key} type="button" role="tab" aria-selected={fuente === key} onClick={() => { setFuente(key); resetLectura(); }} className={`flex-1 rounded-md px-3 py-1.5 text-xs font-semibold ${fuente === key ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
+                  <button key={key} type="button" role="tab" aria-selected={fuente === key} onClick={() => { setFuente(key); resetLectura(); }} className={`flex-1 rounded-md px-3 py-1.5 text-xs font-semibold ${fuente === key ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
                 ))}
               </div>
 
@@ -174,19 +174,19 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
                     </button>
                   </div>
                   {hoja && hoja.url === url ? (
-                    <a href={hoja.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-teal-700 hover:underline">{hoja.nombre || 'Abrir hoja'} <ExternalLink className="h-3 w-3" /></a>
+                    <a href={hoja.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-blue-600 hover:underline">{hoja.nombre || 'Abrir hoja'} <ExternalLink className="h-3 w-3" /></a>
                   ) : (
                     <p className="text-slate-500">Se lee con tu cuenta, {user.email}. El enlace queda guardado para este proyecto.</p>
                   )}
                   {needsGoogle && (
-                    <div className="!mt-3 space-y-2 rounded-lg border border-teal-200 bg-teal-50/50 p-3 text-slate-700">
+                    <div className="!mt-3 space-y-2 rounded-lg border border-blue-200 bg-blue-50/50 p-3 text-slate-700">
                       <p>Google te pedirá permiso para leer tus hojas con <strong>{user.email}</strong>. Es solo de lectura y al terminar vuelves a esta ventana.</p>
-                      <button type="button" onClick={() => irAPermisoGoogle(projectId, url.trim())} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800">Continuar con Google</button>
+                      <button type="button" onClick={() => irAPermisoGoogle(projectId, url.trim())} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700">Continuar con Google</button>
                     </div>
                   )}
                 </form>
               ) : (
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 px-4 py-5 font-semibold text-slate-600 hover:border-teal-500 hover:bg-teal-50/40">
+                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border-2 border-dashed border-slate-200 px-4 py-5 font-semibold text-slate-600 hover:border-blue-500 hover:bg-blue-50/40">
                   <Upload className="h-4 w-4" />
                   <span className="truncate">{fileName || 'Elegir el archivo de seguimiento (.xlsx)'}</span>
                   <input type="file" accept=".xlsx,.xlsm" onChange={handleFile} className="sr-only" />
@@ -218,7 +218,7 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
         <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
           <button type="button" onClick={onClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">{isDone ? 'Cerrar' : 'Cancelar'}</button>
           {!isDone && (
-            <button type="button" onClick={() => void enviar(!plan)} disabled={!puedeRevisar || sinCambios} className="rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-50">
+            <button type="button" onClick={() => void enviar(!plan)} disabled={!puedeRevisar || sinCambios} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">
               {plan ? 'Confirmar importación' : 'Revisar cambios'}
             </button>
           )}
@@ -234,7 +234,7 @@ const PlanResumen: React.FC<{ plan: Plan; isDone: boolean; sinCambios: boolean; 
   const mes = periodo ? ` de ${fmtPeriodo(periodo)}` : '';
   return (
     <section className="space-y-3" aria-label="Cambios de la importación">
-      <div className={`rounded-lg border p-3 ${isDone ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-teal-200 bg-teal-50/50 text-slate-800'}`}>
+      <div className={`rounded-lg border p-3 ${isDone ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-blue-200 bg-blue-50/50 text-slate-800'}`}>
         <p className="flex items-center gap-1.5 font-bold">
           {isDone && <CheckCircle2 className="h-4 w-4" />}
           {isDone ? 'Importación terminada' : sinCambios ? 'La app ya está al día con la hoja' : 'Esto es lo que se va a guardar'}

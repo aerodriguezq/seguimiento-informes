@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarPlus, Eye, FileSpreadsheet, Pencil, Plus, Receipt, Search, Trash2, Upload, UserCheck } from 'lucide-react';
+import {
+  ArrowUp, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
+  Info, List, Pencil, Plus, Receipt, Scale, Search, Trash2, Upload, User, Users, X, type LucideIcon,
+} from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import {
@@ -9,6 +12,7 @@ import {
 import { exportarExcel } from './contratacionExcel';
 import { ContratistaDrawer, CuentaDraft, FichaTab } from './ContratistaDrawer';
 import { ImportContratacionModal } from './ImportContratacionModal';
+import { Dropdown, MENU_ITEM, Pendiente, PendientesBell } from './ContratacionShell';
 
 interface ContratacionViewProps {
   currentProject: Project | null;
@@ -16,14 +20,28 @@ interface ContratacionViewProps {
   enabledProjectIds: string[] | null; // null = aún cargando
   regresoGoogle: RegresoGoogle | null;
   onRegresoUsado: () => void;
+  onLoaded: (ok: boolean) => void;
+  topBar: React.ReactNode; // selector de proyecto y menú del usuario
 }
 
 type Tab = 'contratacion' | 'cuentas';
 const SIN_CUENTA = 'Sin cuenta';
-const TH = 'whitespace-nowrap px-3 py-2 text-left text-[10px] font-bold uppercase tracking-wide text-slate-500';
-const TD = 'px-3 py-2 align-top text-xs text-slate-700';
+const POR_PAGINA = 9;
+const TH = 'whitespace-nowrap border-y border-blue-100 px-2 py-2.5 text-left text-[10px] font-bold uppercase text-[#1e3a6e]';
+const TD = 'border-b border-blue-50 px-2 py-1.5 align-middle text-[12px] text-[#1b2f57]';
 
-export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado }) => {
+// Lo que la campana avisa; elegir uno filtra la tabla a esas personas. Se
+// evalúa sobre la última cuenta de cada persona.
+const PENDIENTES: { key: string; label: string; tab: Tab; test: (c: Contratista) => boolean }[] = [
+  { key: 'devueltas', label: 'Cuentas devueltas por corregir', tab: 'cuentas', test: (c) => c.cuentas[0]?.estado === 'Devuelta con observaciones' },
+  { key: 'incompletas', label: 'Cuentas con datos por completar', tab: 'cuentas', test: (c) => Boolean(c.cuentas[0] && camposFaltantes(c.cuentas[0]).length > 0) },
+  { key: 'sinCuenta', label: 'Personas sin cuenta de cobro', tab: 'cuentas', test: (c) => c.cuentas.length === 0 },
+  { key: 'documentos', label: 'Documentos incompletos', tab: 'contratacion', test: (c) => c.documentosCompletos !== 'Sí' },
+  { key: 'contrato', label: 'En jurídica, sin contrato recibido', tab: 'contratacion', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato) },
+  { key: 'cedula', label: 'Personas sin cédula', tab: 'contratacion', test: (c) => !c.cedula },
+];
+
+export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado, onLoaded, topBar }) => {
   const { canEdit, user } = useAuth();
   const editable = canEdit('contratacion');
   const projectId = currentProject?.id ?? '';
@@ -39,6 +57,8 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [documentos, setDocumentos] = useState('');
   const [estado, setEstado] = useState('');
   const [periodo, setPeriodo] = useState(''); // '' = la más reciente de cada persona
+  const [pendiente, setPendiente] = useState('');
+  const [page, setPage] = useState(1);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<{ id: string | null; tab?: FichaTab; cuenta?: CuentaDraft; notice?: string } | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
@@ -56,10 +76,13 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
       if (projectRef.current !== projectId) return;
       setContratistas(data);
       setError('');
+      onLoaded(true);
     } catch (err) {
-      if (projectRef.current === projectId) setError(err instanceof Error ? err.message : 'No fue posible cargar el personal.');
+      if (projectRef.current !== projectId) return;
+      setError(err instanceof Error ? err.message : 'No fue posible cargar el personal.');
+      onLoaded(false);
     }
-  }, [projectId, isEnabled]);
+  }, [projectId, isEnabled, onLoaded]);
 
   useEffect(() => {
     setContratistas(null);
@@ -72,8 +95,11 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     setDocumentos('');
     setEstado('');
     setPeriodo('');
+    setPendiente('');
     void load();
   }, [load]);
+
+  useEffect(() => setPage(1), [tab, search, cargo, municipio, documentos, estado, periodo, pendiente]);
 
   const all = contratistas ?? [];
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
@@ -82,7 +108,9 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const periodos = useMemo(() => unique(all.flatMap((c) => c.cuentas.map((cuenta) => cuenta.periodo))).reverse(), [contratistas]);
 
   const estadoDe = (c: Contratista) => cuentaVisible(c, periodo)?.estado ?? SIN_CUENTA;
+  const pendienteActivo = PENDIENTES.find((p) => p.key === pendiente);
   const base = all.filter((c) => {
+    if (pendienteActivo && !pendienteActivo.test(c)) return false;
     if (cargo && c.cargo !== cargo) return false;
     if (municipio && c.municipio !== municipio) return false;
     if (tab === 'contratacion' && documentos && c.documentosCompletos !== documentos) return false;
@@ -93,13 +121,32 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const countByEstado = (e: string) => base.filter((c) => estadoDe(c) === e).length;
 
   const aprobadas = all.filter((c) => ['Aprobada', 'Enviada a pago', 'Pagada'].includes(estadoDe(c))).length;
-  const kpis: { label: string; value: string; hint: string }[] = [
-    { label: 'Personal', value: String(all.length), hint: `${fmtMoney(all.reduce((sum, c) => sum + (c.honorarios ?? 0), 0))} al mes` },
-    { label: 'Documentos completos', value: `${all.filter((c) => c.documentosCompletos === 'Sí').length} / ${all.length}`, hint: `${all.filter((c) => c.documentosCompletos === 'No').length} marcados en No` },
-    { label: 'Contratos recibidos', value: `${all.filter((c) => c.fechaRecepcionContrato).length} / ${all.length}`, hint: `${all.filter((c) => c.fechaSolicitudJuridica && !c.fechaRecepcionContrato).length} en jurídica` },
-    { label: 'Cuentas aprobadas', value: `${aprobadas} / ${all.length}`, hint: periodo ? fmtPeriodo(periodo) : 'Última cuenta de cada persona' },
-    { label: 'Cuentas devueltas', value: String(all.filter((c) => estadoDe(c) === 'Devuelta con observaciones').length), hint: 'Esperando corrección' },
-  ];
+  const total = all.length;
+  const completos = all.filter((c) => c.documentosCompletos === 'Sí').length;
+  const recibidos = all.filter((c) => c.fechaRecepcionContrato).length;
+  // Crecimiento real: quienes inician este mes frente a los que ya estaban.
+  const nuevos = all.filter((c) => c.fechaInicio?.startsWith(todayIso().slice(0, 7))).length;
+  const crecimiento = nuevos > 0 && total > nuevos ? Math.round((nuevos / (total - nuevos)) * 100) : 0;
+  const pendientes: Pendiente[] = PENDIENTES.map(({ key, label, test }) => ({ key, label, count: all.filter(test).length })).filter((p) => p.count > 0);
+
+  const pages = Math.max(1, Math.ceil(visible.length / POR_PAGINA));
+  const currentPage = Math.min(page, pages); // al eliminar o filtrar puede quedar fuera de rango
+  const offset = (currentPage - 1) * POR_PAGINA;
+  const rows = visible.slice(offset, offset + POR_PAGINA);
+  const firstPage = Math.max(1, Math.min(currentPage - 2, pages - 4));
+  const pageNumbers = Array.from({ length: Math.min(5, pages) }, (_, i) => firstPage + i);
+
+  const selectTab = (next: Tab) => {
+    setTab(next);
+    if (pendienteActivo && pendienteActivo.tab !== next) setPendiente('');
+  };
+  const selectPendiente = (key: string) => {
+    const target = PENDIENTES.find((p) => p.key === key);
+    if (!target) return;
+    setSearch(''); setCargo(''); setMunicipio(''); setDocumentos(''); setEstado(''); setPeriodo('');
+    setTab(target.tab);
+    setPendiente(key);
+  };
 
   const quickSave = async (id: string, body: Record<string, unknown>) => {
     setSavingId(id);
@@ -170,16 +217,16 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     }
   };
 
-  const handleExport = async () => {
+  const handleExport = async (personas: Contratista[]) => {
     try {
-      await exportarExcel(all, periodo, currentProject?.name ?? 'proyecto');
+      await exportarExcel(personas, periodo, currentProject?.name ?? 'proyecto');
     } catch {
       setError('No fue posible generar el Excel.');
     }
   };
 
   if (enabledProjectIds === null) {
-    return <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-teal-600" />;
+    return <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />;
   }
   if (!isEnabled) {
     return (
@@ -193,85 +240,99 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   }
 
   const drawerContratista = drawer?.id ? all.find((c) => c.id === drawer.id) ?? null : null;
-  const select = 'rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 outline-none focus:border-teal-600 max-w-48';
-  const secondary = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-50';
+  const secondary = 'inline-flex items-center gap-2 rounded-xl border border-blue-100 bg-white px-3.5 py-2 text-[13px]! font-semibold! text-[#12295a] shadow-sm shadow-blue-900/5 hover:border-blue-300 hover:text-blue-700 disabled:opacity-50';
 
   return (
-    <div id="view-contratacion" className="mx-auto max-w-[96rem] space-y-4 pb-8">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-teal-50 text-teal-700"><UserCheck className="h-5 w-5" /></div>
+    <div id="view-contratacion" className="mx-auto max-w-[110rem] space-y-3.5">
+      <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div className="flex items-center gap-4">
+          <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-blue-200/80 text-blue-600"><Handshake className="h-11 w-11" /></div>
           <div>
-            <h2 className="text-xl font-bold tracking-tight text-slate-900">Contratación</h2>
-            <p className="mt-0.5 text-xs text-slate-500">Personal contratado y cuentas de cobro de {currentProject?.name}.</p>
+            <h2 className="text-3xl font-extrabold tracking-tight text-[#0b1a3a]">Contratación</h2>
+            <p className="mt-0.5 text-sm text-slate-600">Personal contratado y cuentas de cobro de {currentProject?.name}.</p>
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button" onClick={handleExport} disabled={all.length === 0} className={secondary}><FileSpreadsheet className="h-3.5 w-3.5" /> Exportar</button>
-          {editable && (
-            <>
-              <button type="button" onClick={() => setIsImportOpen(true)} className={secondary}><Upload className="h-3.5 w-3.5" /> Importar</button>
-              <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={all.length === 0} className={secondary}><CalendarPlus className="h-3.5 w-3.5" /> Abrir cuentas del mes</button>
-              <button type="button" onClick={() => setDrawer({ id: null })} className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-bold text-white hover:bg-teal-800"><Plus className="h-3.5 w-3.5" /> Nuevo contratista</button>
-            </>
-          )}
+        <div className="ml-auto flex min-w-0 flex-col items-end gap-2">
+          <div className="flex min-w-0 flex-wrap items-center justify-end gap-3">
+            <PendientesBell pendientes={pendientes} onSelect={selectPendiente} />
+            {topBar}
+          </div>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Dropdown label="Exportar" disabled={total === 0} buttonClass={secondary} button={<><Upload className="h-4 w-4 text-blue-600" /> Exportar <ChevronDown className="h-4 w-4" /></>}>
+              {(close) => (
+                <>
+                  <button type="button" onClick={() => { close(); void handleExport(all); }} className={MENU_ITEM}>Excel: todo el personal ({total})</button>
+                  <button type="button" disabled={visible.length === 0} onClick={() => { close(); void handleExport(visible); }} className={`${MENU_ITEM} disabled:opacity-50`}>Excel: lo filtrado ({visible.length})</button>
+                </>
+              )}
+            </Dropdown>
+            {editable && (
+              <>
+                <button type="button" onClick={() => setIsImportOpen(true)} className={secondary}><Download className="h-4 w-4 text-blue-600" /> Importar</button>
+                <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={total === 0} className={secondary}><CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas del mes</button>
+                <button type="button" onClick={() => setDrawer({ id: null })} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-[#0b6bff] px-4 py-2 text-[13px]! font-bold! text-white shadow-md shadow-blue-600/25 hover:from-blue-700 hover:to-blue-600"><Plus className="h-4 w-4" /> Nuevo contratista</button>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
       {isGenerateOpen && (
-        <form onSubmit={handleGenerate} className="flex flex-wrap items-end gap-3 rounded-xl border border-teal-200 bg-teal-50/40 p-3 text-xs">
+        <form onSubmit={handleGenerate} className="flex flex-wrap items-end gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 p-3 text-xs">
           <label className="space-y-1">
             <span className="block font-semibold text-slate-700">Mes</span>
-            <input type="month" required value={generatePeriodo} onChange={(e) => setGeneratePeriodo(e.target.value)} className={select} />
+            <input type="month" required value={generatePeriodo} onChange={(e) => setGeneratePeriodo(e.target.value)} className="rounded-xl border border-blue-100 bg-white px-3 py-1.5 text-[13px]! text-slate-800 outline-none focus:border-blue-500" />
           </label>
           <p className="min-w-48 flex-1 text-slate-600">Crea la cuenta "Pendiente por radicar" de ese mes para quien aún no la tenga. No toca las existentes ni a quien inicia después.</p>
-          <button type="submit" disabled={savingId === 'generate'} className="rounded-lg bg-teal-700 px-3 py-1.5 font-bold text-white hover:bg-teal-800 disabled:opacity-50">Abrir cuentas</button>
+          <button type="submit" disabled={savingId === 'generate'} className="rounded-xl bg-blue-600 px-3.5 py-2 text-[13px]! font-bold! text-white hover:bg-blue-700 disabled:opacity-50">Abrir cuentas</button>
         </form>
       )}
 
-      {error && <p className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700" role="alert">{error}</p>}
-      {notice && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800" role="status">{notice}</p>}
+      {error && <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700" role="alert">{error}</p>}
+      {notice && <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800" role="status">{notice}</p>}
 
       {contratistas !== null && (
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-          {kpis.map((kpi) => (
-            <div key={kpi.label} className="rounded-xl border border-slate-200 bg-white p-3.5">
-              <p className="text-[11px] font-semibold text-slate-500">{kpi.label}</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{kpi.value}</p>
-              <p className="mt-0.5 text-[11px] text-slate-500">{kpi.hint}</p>
-            </div>
-          ))}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
+          <Kpi tone="blue" icon={Users} label="Personal" value={String(total)} hint={`${fmtMoney(all.reduce((sum, c) => sum + (c.honorarios ?? 0), 0))} al mes`}
+            trend={crecimiento > 0 ? { text: `${crecimiento}%`, title: `${nuevos} inician este mes` } : undefined} />
+          <Kpi tone="green" icon={FileCheck} label="Documentos completos" parte={completos} total={total} title={`${all.filter((c) => c.documentosCompletos === 'No').length} marcados en No`} />
+          <Kpi tone="violet" icon={Scale} label="Contratos recibidos" parte={recibidos} total={total} title={`${all.filter((c) => c.fechaSolicitudJuridica && !c.fechaRecepcionContrato).length} en jurídica`} />
+          <Kpi tone="orange" icon={CircleCheck} label="Cuentas aprobadas" parte={aprobadas} total={total} title={periodo ? fmtPeriodo(periodo) : 'Última cuenta de cada persona'} />
+          <Kpi tone="teal" icon={CalendarClock} label="Cuentas devueltas" value={String(all.filter((c) => estadoDe(c) === 'Devuelta con observaciones').length)} hint="Esperando corrección" />
         </div>
       )}
 
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 p-3">
-          <div className="flex rounded-lg bg-slate-100 p-0.5" role="tablist" aria-label="Vista">
-            {([['contratacion', 'Proceso de contratación'], ['cuentas', 'Cuentas de cobro']] as [Tab, string][]).map(([key, label]) => (
-              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${tab === key ? 'bg-white text-teal-800 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>{label}</button>
+      <div className="overflow-hidden rounded-2xl border border-white bg-white shadow-lg shadow-blue-900/5">
+        <div className="flex flex-wrap items-center gap-2 p-3.5">
+          <div className="flex gap-2" role="tablist" aria-label="Vista">
+            {([['contratacion', 'Proceso de contratación', List], ['cuentas', 'Cuentas de cobro', CircleDollarSign]] as [Tab, string, LucideIcon][]).map(([key, label, Icon]) => (
+              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => selectTab(key)} className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-[13px]! font-semibold! ${tab === key ? 'bg-gradient-to-r from-[#4f93ff] to-[#2f7bff] text-white shadow-md shadow-blue-500/25' : 'border border-blue-100 bg-[#f3f7ff] text-[#12295a] hover:border-blue-300'}`}><Icon className="h-4 w-4" /> {label}</button>
             ))}
           </div>
-          <div className="relative w-full sm:w-56">
-            <Search className="absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Nombre, cédula, contrato, celular…" aria-label="Buscar" className="w-full rounded-lg border border-slate-200 py-1.5 pl-7 pr-2 text-xs outline-none focus:border-teal-600" />
+          <div className="relative w-full sm:w-72 lg:ml-2 2xl:w-80">
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+            <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por nombre, cédula o contrato..." aria-label="Buscar" className="w-full rounded-full border border-blue-100 bg-white py-2 pl-10 pr-3 text-[13px]! text-slate-800 outline-none focus:border-blue-500" />
           </div>
-          <select value={cargo} onChange={(e) => setCargo(e.target.value)} aria-label="Cargo" className={select}><option value="">Todos los cargos</option>{cargos.map((c) => <option key={c}>{c}</option>)}</select>
-          <select value={municipio} onChange={(e) => setMunicipio(e.target.value)} aria-label="Municipio" className={select}><option value="">Todos los municipios</option>{municipios.map((m) => <option key={m}>{m}</option>)}</select>
+          <FilterSelect label="Cargo" value={cargo} onChange={setCargo}><option value="">Todos los cargos</option>{cargos.map((c) => <option key={c}>{c}</option>)}</FilterSelect>
+          <FilterSelect label="Municipio" value={municipio} onChange={setMunicipio}><option value="">Todos los municipios</option>{municipios.map((m) => <option key={m}>{m}</option>)}</FilterSelect>
           {tab === 'contratacion' ? (
-            <select value={documentos} onChange={(e) => setDocumentos(e.target.value)} aria-label="Documentos completos" className={select}><option value="">Documentos: todos</option>{DOCUMENTOS_OPCIONES.map((o) => <option key={o}>{o}</option>)}</select>
+            <FilterSelect label="Documentos completos" value={documentos} onChange={setDocumentos}><option value="">Documentos: todos</option>{DOCUMENTOS_OPCIONES.map((o) => <option key={o}>{o}</option>)}</FilterSelect>
           ) : (
-            <select value={periodo} onChange={(e) => { setPeriodo(e.target.value); setEstado(''); }} aria-label="Mes" className={select}><option value="">Última cuenta</option>{periodos.map((p) => <option key={p} value={p}>{fmtPeriodo(p)}</option>)}</select>
+            <FilterSelect label="Mes" value={periodo} onChange={(v) => { setPeriodo(v); setEstado(''); }}><option value="">Última cuenta</option>{periodos.map((p) => <option key={p} value={p}>{fmtPeriodo(p)}</option>)}</FilterSelect>
           )}
-          <span className="ml-auto text-[11px] text-slate-500">{visible.length} de {all.length}</span>
+          {pendienteActivo && (
+            <button type="button" onClick={() => setPendiente('')} aria-label={`Quitar filtro ${pendienteActivo.label}`} className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs! font-semibold! text-red-700 hover:bg-red-100">{pendienteActivo.label} <X className="h-3.5 w-3.5" /></button>
+          )}
+          <span className="ml-auto whitespace-nowrap rounded-full bg-[#eef4ff] px-3 py-1 text-[13px] font-semibold text-[#12295a]">{visible.length} de {total}</span>
         </div>
 
         {tab === 'cuentas' && all.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 border-b border-slate-100 p-3">
+          <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
             {[...ESTADOS_CUENTA, SIN_CUENTA].map((e) => {
               const count = countByEstado(e);
               if (count === 0 && estado !== e) return null;
               return (
-                <button key={e} type="button" aria-pressed={estado === e} onClick={() => setEstado(estado === e ? '' : e)} className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${ESTADO_STYLE[e] ?? 'border-dashed border-slate-300 bg-white text-slate-500'} ${estado === e ? 'ring-2 ring-teal-600 ring-offset-1' : ''}`}>
+                <button key={e} type="button" aria-pressed={estado === e} onClick={() => setEstado(estado === e ? '' : e)} className={`rounded-full border px-2.5 py-1 text-[11px]! font-semibold! ${ESTADO_STYLE[e] ?? 'border-dashed border-slate-300 bg-white text-slate-500'} ${estado === e ? 'ring-2 ring-blue-600 ring-offset-1' : ''}`}>
                   {e} <span className="ml-1 font-mono">{count}</span>
                 </button>
               );
@@ -279,7 +340,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           </div>
         )}
 
-        {contratistas === null && !error && <div className="p-10"><div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-teal-600" /></div>}
+        {contratistas === null && !error && <div className="p-10"><div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" /></div>}
         {contratistas !== null && visible.length === 0 && (
           <p className="p-10 text-center text-xs text-slate-500">
             {all.length === 0 ? 'Este proyecto aún no tiene personal. Impórtalo desde Google Sheets o Excel, o agrégalo a mano.' : 'Nadie coincide con los filtros.'}
@@ -287,11 +348,11 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
         )}
 
         {visible.length > 0 && (
-          <div className="max-h-[70vh] overflow-auto">
-            <table className="w-full border-collapse">
-              <thead className="sticky top-0 z-20 bg-slate-50">
-                <tr className="border-b border-slate-200">
-                  <th className={`${TH} bg-slate-50 sm:sticky sm:left-0`}>Contratista</th>
+          <div className="overflow-x-auto">
+            <table className="w-full border-separate border-spacing-0">
+              <thead className="bg-[#eff5ff]">
+                <tr>
+                  <th className={`${TH} bg-[#eff5ff] pl-4 sm:sticky sm:left-0 sm:z-10`}>Contratista</th>
                   <th className={TH}>Acciones</th>
                   <th className={TH}>Cargo / municipio</th>
                   {tab === 'contratacion' ? (
@@ -308,30 +369,35 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                 </tr>
               </thead>
               <tbody>
-                {visible.map((c) => {
+                {rows.map((c) => {
                   const cuenta = cuentaVisible(c, periodo);
                   return (
-                    <tr key={c.id} className="group border-b border-slate-100 hover:bg-slate-50">
-                      <td className={`${TD} min-w-48 bg-white group-hover:bg-slate-50 sm:sticky sm:left-0 sm:z-10`}>
-                        <button type="button" onClick={() => setDrawer({ id: c.id })} className="text-left font-semibold text-slate-900 hover:text-teal-700 hover:underline">{fullName(c)}</button>
-                        <p className="text-[11px] text-slate-500">No. {c.numero} · {c.cedula ? `C.C. ${c.cedula}` : 'Sin cédula'}</p>
+                    <tr key={c.id} className="group hover:bg-[#f6f9ff]">
+                      <td className={`${TD} min-w-56 bg-white pl-4 group-hover:bg-[#f6f9ff] sm:sticky sm:left-0 sm:z-10`}>
+                        <div className="flex items-center gap-2.5">
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-500" aria-hidden="true"><User className="h-4 w-4 fill-current" /></span>
+                          <div className="min-w-0">
+                            <button type="button" onClick={() => setDrawer({ id: c.id })} className="text-left text-[11.5px]! font-bold! leading-tight! text-[#0b1a3a] hover:text-blue-700 hover:underline">{fullName(c)}</button>
+                            <p className="text-[11px] text-slate-500">No. {c.numero} - {c.cedula ? `C.C. ${c.cedula}` : 'Sin cédula'}</p>
+                          </div>
+                        </div>
                       </td>
                       <td className={`${TD} whitespace-nowrap`}>
-                        <div className="flex items-center gap-1">
-                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'datos' })} aria-label={`${editable ? 'Editar' : 'Ver'} a ${fullName(c)}`} className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-700 hover:border-teal-500 hover:text-teal-800">
-                            {editable ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />} <span className="text-[11px]">{editable ? 'Editar' : 'Ver'}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'datos' })} aria-label={`${editable ? 'Editar' : 'Ver'} a ${fullName(c)}`} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-100 bg-[#f6f9ff] px-2.5 py-1 text-[11px]! font-semibold! text-[#12295a] hover:border-blue-400 hover:text-blue-700">
+                            {editable ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />} {editable ? 'Editar' : 'Ver'}
                           </button>
-                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'cuentas' })} title="Cuentas de cobro" aria-label={`Cuentas de cobro de ${fullName(c)}`} className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:border-teal-500 hover:text-teal-800"><Receipt className="h-3 w-3" /></button>
+                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'cuentas' })} title="Cuentas de cobro" aria-label={`Cuentas de cobro de ${fullName(c)}`} className="rounded-lg border border-blue-100 bg-[#f6f9ff] p-1.5 text-[#12295a] hover:border-blue-400 hover:text-blue-700"><Receipt className="h-3.5 w-3.5" /></button>
                           {editable && (
-                            <button type="button" onClick={() => void handleDelete(c)} disabled={savingId !== null} title="Eliminar" aria-label={`Eliminar a ${fullName(c)}`} className="rounded-lg border border-slate-200 p-1.5 text-slate-400 hover:border-rose-300 hover:text-rose-600 disabled:opacity-50"><Trash2 className="h-3 w-3" /></button>
+                            <button type="button" onClick={() => void handleDelete(c)} disabled={savingId !== null} title="Eliminar" aria-label={`Eliminar a ${fullName(c)}`} className="rounded-lg border border-blue-100 bg-[#f6f9ff] p-1.5 text-[#12295a] hover:border-rose-300 hover:text-rose-600 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /></button>
                           )}
                         </div>
                       </td>
-                      <td className={`${TD} min-w-44`}>{c.cargo || '—'}<p className="text-[11px] text-slate-500">{c.municipio || '—'}</p></td>
+                      <td className={`${TD} min-w-40 text-[11px]! font-semibold leading-tight`}>{c.cargo || '—'}<p className="text-[10.5px] font-normal text-slate-600">{c.municipio || '—'}</p></td>
                       {tab === 'contratacion' ? (
                         <>
-                          <td className={`${TD} whitespace-nowrap`}>{c.celular || '—'}{c.celular2 && <p className="text-[11px] text-slate-500">{c.celular2}</p>}</td>
-                          <td className={`${TD} whitespace-nowrap text-right font-mono`}>{fmtMoney(c.honorarios)}</td>
+                          <td className={`${TD} whitespace-nowrap font-medium`}>{c.celular || '—'}{c.celular2 && <p className="text-[11px] text-slate-500">{c.celular2}</p>}</td>
+                          <td className={`${TD} whitespace-nowrap text-right font-bold text-[#1d4697]`}>{fmtMoney(c.honorarios)}</td>
                           <td className={TD}>{fmtDate(c.fechaSolicitudDocumentos)}</td>
                           <td className={TD}>
                             <PillSelect label={`Documentos completos de ${fullName(c)}`} value={c.documentosCompletos} options={DOCUMENTOS_OPCIONES} style={DOCUMENTOS_STYLE} disabled={!editable || savingId !== null}
@@ -361,7 +427,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                       ) : (
                         <td className={`${TD} text-slate-400`} colSpan={9}>
                           {SIN_CUENTA}{periodo ? ` en ${fmtPeriodo(periodo)}` : ''}
-                          {editable && <button type="button" onClick={() => setDrawer({ id: c.id, cuenta: { id: null, form: { periodo: periodo || todayIso().slice(0, 7) } } })} className="ml-2 font-semibold text-teal-700 hover:underline">Agregar</button>}
+                          {editable && <button type="button" onClick={() => setDrawer({ id: c.id, cuenta: { id: null, form: { periodo: periodo || todayIso().slice(0, 7) } } })} className="ml-2 text-xs! font-semibold! text-blue-700 hover:underline">Agregar</button>}
                         </td>
                       )}
                     </tr>
@@ -369,6 +435,20 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                 })}
               </tbody>
             </table>
+          </div>
+        )}
+        {visible.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+            <p className="flex items-center gap-2.5 text-[13px] font-medium text-[#12295a]" aria-live="polite"><Info className="h-4 w-4 fill-blue-600 text-white" /> Mostrando {offset + 1} - {offset + rows.length} de {visible.length} registros</p>
+            {pages > 1 && (
+              <nav aria-label="Páginas" className="flex items-center gap-1.5">
+                <button type="button" aria-label="Página anterior" disabled={currentPage === 1} onClick={() => setPage(currentPage - 1)} className={PAGE_BUTTON}><ChevronLeft className="h-4 w-4" /></button>
+                {pageNumbers.map((n) => (
+                  <button key={n} type="button" aria-label={`Página ${n}`} aria-current={n === currentPage ? 'page' : undefined} onClick={() => setPage(n)} className={n === currentPage ? `${PAGE_BUTTON} border-blue-600! bg-blue-600! text-white!` : PAGE_BUTTON}>{n}</button>
+                ))}
+                <button type="button" aria-label="Página siguiente" disabled={currentPage === pages} onClick={() => setPage(currentPage + 1)} className={PAGE_BUTTON}><ChevronRight className="h-4 w-4" /></button>
+              </nav>
+            )}
           </div>
         )}
       </div>
@@ -403,12 +483,59 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   );
 };
 
+const PAGE_BUTTON = 'flex h-8 min-w-8 items-center justify-center rounded-full border border-blue-100 bg-white px-2 text-[13px]! font-semibold! text-[#12295a] shadow-sm shadow-blue-900/5 hover:border-blue-400 disabled:opacity-40';
+
+const KPI_TONES = {
+  blue: { border: 'border-l-blue-600', bg: 'from-blue-50/60', icon: 'bg-blue-100 text-blue-600', track: 'bg-blue-100', bar: 'from-blue-400 to-blue-600' },
+  green: { border: 'border-l-emerald-500', bg: 'from-emerald-50/70', icon: 'bg-emerald-100 text-emerald-600', track: 'bg-emerald-100', bar: 'from-emerald-300 to-emerald-500' },
+  violet: { border: 'border-l-violet-500', bg: 'from-violet-50/70', icon: 'bg-violet-100 text-violet-600', track: 'bg-violet-100', bar: 'from-violet-300 to-violet-500' },
+  orange: { border: 'border-l-orange-400', bg: 'from-orange-50/80', icon: 'bg-orange-100 text-orange-500', track: 'bg-orange-100', bar: 'from-amber-300 to-orange-400' },
+  teal: { border: 'border-l-teal-400', bg: 'from-teal-50/70', icon: 'bg-teal-100 text-teal-600', track: 'bg-teal-100', bar: 'from-teal-300 to-teal-500' },
+};
+
+// Con `parte` y `total` muestra "parte / total" y su barra de avance.
+const Kpi: React.FC<{
+  tone: keyof typeof KPI_TONES; icon: LucideIcon; label: string; title?: string;
+  value?: string; hint?: string; trend?: { text: string; title: string }; parte?: number; total?: number;
+}> = ({ tone, icon: Icon, label, title, value, hint, trend, parte, total }) => {
+  const t = KPI_TONES[tone];
+  const pct = parte === undefined ? null : total ? Math.round((parte / total) * 100) : 0;
+  return (
+    <div title={title} className={`flex items-start gap-3 rounded-2xl border-l-[3px] bg-gradient-to-br to-white p-3.5 shadow-md shadow-blue-900/5 ${t.border} ${t.bg}`}>
+      <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-full ${t.icon}`}><Icon className={`h-6 w-6 ${tone === 'blue' ? 'fill-current' : ''}`} /></span>
+      <div className="min-w-0 flex-1">
+        <p className="text-[13px] font-semibold text-[#12295a]">{label}</p>
+        <p className="mt-1 flex items-center gap-2 text-2xl font-extrabold leading-none text-[#0b1a3a]">
+          {pct === null ? value : `${parte} / ${total}`}
+          {trend && <span title={trend.title} className="inline-flex items-center gap-0.5 rounded-full bg-emerald-50 px-2 py-1 text-xs font-bold text-emerald-600"><ArrowUp className="h-3 w-3" /> {trend.text}</span>}
+        </p>
+        <p className="mt-2 text-[12px] font-medium text-slate-600">{pct === null ? hint : `${pct}% del total`}</p>
+        {pct !== null && (
+          <div role="progressbar" aria-label={label} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} className={`mt-1.5 h-1.5 overflow-hidden rounded-full ${t.track}`}>
+            <div className={`h-full rounded-full bg-gradient-to-r ${t.bar}`} style={{ width: `${pct}%` }} />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+
+const FilterSelect: React.FC<{ label: string; value: string; onChange: (value: string) => void; children: React.ReactNode }> = ({ label, value, onChange, children }) => (
+  <div className="relative">
+    <select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} className="max-w-40 appearance-none truncate rounded-xl 2xl:max-w-48 border border-blue-100 bg-white py-2 pl-3 pr-8 text-[12px]! font-semibold! text-[#12295a] outline-none focus:border-blue-500">{children}</select>
+    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+  </div>
+);
+
 const PillSelect: React.FC<{
   label: string; value: string; options: readonly string[]; style: Record<string, string>; disabled: boolean; onChange: (value: string) => void;
 }> = ({ label, value, options, style, disabled, onChange }) => (
-  <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={`cursor-pointer rounded-full border px-2 py-1 text-[11px] font-semibold outline-none disabled:cursor-default disabled:opacity-100 ${style[value] ?? ''}`}>
-    {options.map((o) => <option key={o} value={o} className="bg-white text-slate-800">{o}</option>)}
-  </select>
+  <div className={`relative inline-block rounded-xl border ${style[value] ?? ''}`}>
+    <select aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className="cursor-pointer appearance-none rounded-xl bg-transparent py-1 pl-3 pr-7 text-[11px]! font-semibold! outline-none disabled:cursor-default disabled:opacity-100">
+      {options.map((o) => <option key={o} value={o} className="bg-white text-slate-800">{o}</option>)}
+    </select>
+    <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2" />
+  </div>
 );
 
 const Faltantes: React.FC<{ cuenta: CuentaCobro; onOpen: () => void }> = ({ cuenta, onOpen }) => {
