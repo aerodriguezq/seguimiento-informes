@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, FileSpreadsheet, Link2, Upload, X } from 'lucide-react';
+import { ListaDesplegable } from '../common/ListaDesplegable';
 import { Project } from '../../types';
 import { ContratacionError, RegresoGoogle, contratacionRequest, fmtPeriodo, irAPermisoGoogle } from './contratacionShared';
 import { useAuth } from '../../auth/AuthContext';
@@ -152,10 +153,8 @@ export const ImportContratacionModal: React.FC<ImportContratacionModalProps> = (
             <fieldset disabled={isBusy} className="space-y-4">
               <label className="block space-y-1">
                 <span className="font-semibold text-slate-700">Proyecto de destino</span>
-                <select value={projectId} onChange={(e) => { setProjectId(e.target.value); resetLectura(); }} className={INPUT}>
-                  <option value="">Elige un proyecto</option>
-                  {projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                </select>
+                <ListaDesplegable label="Proyecto de destino" value={projectId} onChange={(id) => { setProjectId(id); resetLectura(); }} className={INPUT}
+                  opciones={[{ value: '', label: 'Elige un proyecto' }, ...projects.map((p) => ({ value: p.id, label: p.name }))]} />
               </label>
 
               <div className="flex rounded-lg bg-slate-100 p-0.5" role="tablist" aria-label="Fuente">

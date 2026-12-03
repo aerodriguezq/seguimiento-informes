@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { CheckCircle2, Plus, Reply, Trash2, X } from 'lucide-react';
+import { CampoConSugerencias, ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { CurrencyInput } from '../common/CurrencyInput';
 import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
 import { DateInput, Field, INPUT } from './contratacionFields';
@@ -173,21 +174,17 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 <Field label="Celular"><input type="tel" value={form.celular} onChange={(e) => set('celular')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Celular 2"><input type="tel" value={form.celular2} onChange={(e) => set('celular2')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Cargo">
-                  <input list="contratacion-cargos" value={form.cargo} onChange={(e) => set('cargo')(e.target.value)} className={INPUT} />
-                  <datalist id="contratacion-cargos">{cargos.map((c) => <option key={c} value={c} />)}</datalist>
+                  <CampoConSugerencias label="Cargo" value={form.cargo} sugerencias={cargos} onChange={set('cargo')} className={INPUT} />
                 </Field>
                 <Field label="Municipio">
-                  <input list="contratacion-municipios" value={form.municipio} onChange={(e) => set('municipio')(e.target.value)} className={INPUT} />
-                  <datalist id="contratacion-municipios">{municipios.map((m) => <option key={m} value={m} />)}</datalist>
+                  <CampoConSugerencias label="Municipio" value={form.municipio} sugerencias={municipios} onChange={set('municipio')} className={INPUT} />
                 </Field>
               </Section>
 
               <Section title="Proceso de contratación" hidden={tab !== 'contratacion'}>
                 <Field label="Solicitud de documentos al personal"><DateInput value={form.fechaSolicitudDocumentos} onChange={set('fechaSolicitudDocumentos')} /></Field>
                 <Field label="Documentos completos">
-                  <select value={form.documentosCompletos} onChange={(e) => set('documentosCompletos')(e.target.value)} className={INPUT}>
-                    {DOCUMENTOS_OPCIONES.map((o) => <option key={o}>{o}</option>)}
-                  </select>
+                  <ListaDesplegable label="Documentos completos" value={form.documentosCompletos} opciones={aOpciones(DOCUMENTOS_OPCIONES)} onChange={set('documentosCompletos')} className={INPUT} />
                 </Field>
                 <Field label="Solicitud a jurídica"><DateInput value={form.fechaSolicitudJuridica} onChange={set('fechaSolicitudJuridica')} /></Field>
                 <Field label="Recepción de contrato enviado por jurídica"><DateInput value={form.fechaRecepcionContrato} onChange={set('fechaRecepcionContrato')} /></Field>

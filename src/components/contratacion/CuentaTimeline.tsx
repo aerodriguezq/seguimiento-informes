@@ -4,6 +4,7 @@ import {
   CampoCuenta, CAMPO_CUENTA_LABEL, Contratista, CuentaCobro, ESTADOS_CUENTA,
   cambioDeEstado, camposFaltantes, camposRequeridos, fmtDate, fmtMoney, fmtPeriodo, fullName,
 } from './contratacionShared';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { DateInput, Field, INPUT } from './contratacionFields';
 
 export const EMPTY_CUENTA = {
@@ -230,9 +231,8 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, numero,
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
           <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
           <Field label="Estado de la cuenta *">
-            <select value={form.estado} onChange={(e) => setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, e.target.value) as Partial<CuentaForm>) }))} className={INPUT}>
-              {ESTADOS_CUENTA.map((o) => <option key={o}>{o}</option>)}
-            </select>
+            <ListaDesplegable label="Estado de la cuenta *" value={form.estado} opciones={aOpciones(ESTADOS_CUENTA)} className={INPUT}
+              onChange={(estado) => { onTouched(); setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, estado) as Partial<CuentaForm>) })); }} />
           </Field>
           {pasos.map((paso) => paso.fecha && (
             <Field key={paso.fecha} label={label(paso.fecha)}>
