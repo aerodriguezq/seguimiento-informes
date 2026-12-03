@@ -172,6 +172,9 @@ export async function handleContratacion(
     if (level === 'none') throw new HttpError(403, 'No tienes acceso a Contratación.');
     const isWrite = request.method !== 'GET';
     if (isWrite && level !== 'edit') throw new HttpError(403, 'No tienes permiso de edición en Contratación.');
+    if (request.method === 'DELETE' && !(await getSessionUser(request, sql))?.isAdmin) {
+      throw new HttpError(403, 'Solo un administrador puede eliminar.');
+    }
 
     const accessibleIds = await getAccessibleProjectIds(request, sql);
     const assertAccess = (projectId: number) => {

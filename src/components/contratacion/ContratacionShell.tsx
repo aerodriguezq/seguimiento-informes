@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, ChartColumn, ChartNoAxesColumnIncreasing, ChevronDown, FileText, Handshake, House, LogOut, Settings, type LucideIcon } from 'lucide-react';
+import { Bell, ChartNoAxesColumnIncreasing, ChevronDown, CircleDollarSign, House, LogOut, Users, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 
 // Marco visual de Contratación: menú lateral, avisos y menú del usuario.
@@ -35,7 +35,7 @@ export const Dropdown: React.FC<{
 
 export const MENU_ITEM = 'flex w-full items-center gap-2 px-4 py-2 text-left text-[13px]! font-medium! text-slate-700 hover:bg-blue-50 hover:text-blue-700';
 
-export const UserMenu: React.FC = () => {
+export const UserMenu: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
   const { user, logout } = useAuth();
   const name = user.name || user.email;
   const initials = name.split(/[\s@.]+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
@@ -52,6 +52,7 @@ export const UserMenu: React.FC = () => {
       {() => (
         <>
           <p className="truncate border-b border-slate-100 px-4 pb-2 pt-1 text-[11px] text-slate-500">{user.email}</p>
+          <button type="button" onClick={onGoHome} className={MENU_ITEM}><House className="h-4 w-4" /> Volver al inicio</button>
           <button type="button" onClick={() => void logout()} className={MENU_ITEM}><LogOut className="h-4 w-4" /> Cerrar sesión</button>
         </>
       )}
@@ -94,15 +95,21 @@ function fmtMomento(at: Date): string {
   return `${get('day')} ${get('month').replace('.', '')}. ${get('year')} • ${at.toTimeString().slice(0, 5)}`;
 }
 
+export type Seccion = 'personal' | 'cuentas';
+
+const SECCIONES: { key: Seccion; label: string; icon: LucideIcon }[] = [
+  { key: 'personal', label: 'Personal', icon: Users },
+  { key: 'cuentas', label: 'Cuentas de cobro', icon: CircleDollarSign },
+];
+
 interface SidebarProps {
   estado: EstadoSistema;
+  seccion: Seccion;
+  onSeccion: (seccion: Seccion) => void;
   onGoHome: () => void;
-  onGoInformes: (() => void) | null; // null = sin permiso
-  onGoReportes: () => void;
-  onGoConfig: (() => void) | null;
 }
 
-export const ContratacionSidebar: React.FC<SidebarProps> = ({ estado, onGoHome, onGoInformes, onGoReportes, onGoConfig }) => {
+export const ContratacionSidebar: React.FC<SidebarProps> = ({ estado, seccion, onSeccion, onGoHome }) => {
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -111,34 +118,27 @@ export const ContratacionSidebar: React.FC<SidebarProps> = ({ estado, onGoHome, 
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update); };
   }, []);
   const ok = online && estado.ok;
-  const items: { label: string; icon: LucideIcon; onClick: (() => void) | null; active?: boolean }[] = [
-    { label: 'Inicio', icon: House, onClick: onGoHome },
-    { label: 'Informes', icon: FileText, onClick: onGoInformes },
-    { label: 'Contratación', icon: Handshake, onClick: () => undefined, active: true },
-    { label: 'Reportes', icon: ChartColumn, onClick: onGoReportes },
-    { label: 'Configuración', icon: Settings, onClick: onGoConfig },
-  ];
   return (
-    <aside className="relative z-30 flex shrink-0 items-center overflow-hidden bg-gradient-to-b from-[#12326f] via-[#0d2557] to-[#081a44] text-white lg:sticky lg:top-0 lg:h-screen lg:w-40 lg:flex-col lg:items-stretch">
+    <aside className="relative z-30 flex shrink-0 items-center overflow-hidden bg-gradient-to-b from-[#12326f] via-[#0d2557] to-[#081a44] text-white lg:sticky lg:top-0 lg:h-screen lg:w-44 lg:flex-col lg:items-stretch">
       <svg viewBox="0 0 176 260" preserveAspectRatio="none" aria-hidden="true" className="pointer-events-none absolute inset-x-0 bottom-0 hidden h-64 w-full lg:block">
         <path d="M0 92 C50 60 70 96 110 66 S160 30 176 34 V260 H0Z" fill="#1d4ed8" opacity=".18" />
         <path d="M0 120 C44 94 84 132 124 96 S164 66 176 70 V260 H0Z" fill="#2563eb" opacity=".2" />
         <path d="M0 92 C50 60 70 96 110 66 S160 30 176 34" fill="none" stroke="#3b82f6" strokeOpacity=".55" />
         <path d="M0 120 C44 94 84 132 124 96 S164 66 176 70" fill="none" stroke="#60a5fa" strokeOpacity=".4" />
       </svg>
-      <div className="relative hidden flex-col items-center gap-2 px-3 pb-8 pt-7 text-center lg:flex">
-        <ChartNoAxesColumnIncreasing className="h-11 w-11 text-sky-200" strokeWidth={3.4} aria-hidden="true" />
-        <p className="text-[15px] font-bold leading-tight">Seguimiento<br />Informes</p>
-      </div>
+      <button type="button" onClick={onGoHome} title="Volver al inicio" aria-label="Volver al inicio" className="relative flex shrink-0 flex-col items-center gap-2 py-2 pl-3 text-center lg:px-3 lg:pb-8 lg:pt-7">
+        <ChartNoAxesColumnIncreasing className="h-7 w-7 text-sky-200 lg:h-11 lg:w-11" strokeWidth={3.4} aria-hidden="true" />
+        <span className="hidden text-[15px] font-bold leading-tight lg:block">Seguimiento<br />Informes</span>
+      </button>
       <nav aria-label="Secciones" className="relative flex flex-1 gap-1 overflow-x-auto p-2 lg:flex-col lg:gap-2 lg:overflow-visible lg:px-2.5">
-        {items.map(({ label, icon: Icon, onClick, active }) => onClick && (
+        {SECCIONES.map(({ key, label, icon: Icon }) => (
           <button
-            key={label}
+            key={key}
             type="button"
-            aria-current={active ? 'page' : undefined}
-            onClick={onClick}
-            className={`flex shrink-0 items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-[13px]! transition-colors ${
-              active ? 'bg-gradient-to-r from-[#2f6fd6] to-[#1e56b8] font-bold! text-white shadow-lg shadow-black/20' : `font-medium! hover:bg-white/10 ${label === 'Inicio' ? 'text-sky-300' : 'text-slate-200'}`
+            aria-current={key === seccion ? 'page' : undefined}
+            onClick={() => onSeccion(key)}
+            className={`flex shrink-0 items-center gap-2.5 rounded-xl whitespace-nowrap px-2.5 py-2.5 text-[13px]! transition-colors ${
+              key === seccion ? 'bg-gradient-to-r from-[#2f6fd6] to-[#1e56b8] font-bold! text-white shadow-lg shadow-black/20' : 'font-medium! text-slate-200 hover:bg-white/10'
             }`}
           >
             <Icon className="h-[18px] w-[18px] shrink-0" /> {label}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
-  Info, List, Pencil, Plus, Receipt, Scale, Search, Trash2, Upload, User, Users, X, type LucideIcon,
+  Info, Pencil, Plus, Scale, Search, Trash2, Upload, User, Users, X, type LucideIcon,
 } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
@@ -10,9 +10,9 @@ import {
   cambioDeEstado, camposFaltantes, contratacionRequest, cuentaVisible, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
 } from './contratacionShared';
 import { exportarExcel } from './contratacionExcel';
-import { ContratistaDrawer, CuentaDraft, FichaTab } from './ContratistaDrawer';
+import { ContratistaDrawer, CuentaDraft } from './ContratistaDrawer';
 import { ImportContratacionModal } from './ImportContratacionModal';
-import { Dropdown, MENU_ITEM, Pendiente, PendientesBell } from './ContratacionShell';
+import { Dropdown, MENU_ITEM, Pendiente, PendientesBell, Seccion } from './ContratacionShell';
 
 interface ContratacionViewProps {
   currentProject: Project | null;
@@ -21,10 +21,11 @@ interface ContratacionViewProps {
   regresoGoogle: RegresoGoogle | null;
   onRegresoUsado: () => void;
   onLoaded: (ok: boolean) => void;
+  seccion: Seccion;
+  onSeccion: (seccion: Seccion) => void;
   topBar: React.ReactNode; // selector de proyecto y menú del usuario
 }
 
-type Tab = 'contratacion' | 'cuentas';
 const SIN_CUENTA = 'Sin cuenta';
 const POR_PAGINA = 9;
 const TH = 'whitespace-nowrap border-y border-blue-100 px-2 py-2.5 text-left text-[10px] font-bold uppercase text-[#1e3a6e]';
@@ -32,25 +33,26 @@ const TD = 'border-b border-blue-50 px-2 py-1.5 align-middle text-[12px] text-[#
 
 // Lo que la campana avisa; elegir uno filtra la tabla a esas personas. Se
 // evalúa sobre la última cuenta de cada persona.
-const PENDIENTES: { key: string; label: string; tab: Tab; test: (c: Contratista) => boolean }[] = [
-  { key: 'devueltas', label: 'Cuentas devueltas por corregir', tab: 'cuentas', test: (c) => c.cuentas[0]?.estado === 'Devuelta con observaciones' },
-  { key: 'incompletas', label: 'Cuentas con datos por completar', tab: 'cuentas', test: (c) => Boolean(c.cuentas[0] && camposFaltantes(c.cuentas[0]).length > 0) },
-  { key: 'sinCuenta', label: 'Personas sin cuenta de cobro', tab: 'cuentas', test: (c) => c.cuentas.length === 0 },
-  { key: 'documentos', label: 'Documentos incompletos', tab: 'contratacion', test: (c) => c.documentosCompletos !== 'Sí' },
-  { key: 'contrato', label: 'En jurídica, sin contrato recibido', tab: 'contratacion', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato) },
-  { key: 'cedula', label: 'Personas sin cédula', tab: 'contratacion', test: (c) => !c.cedula },
+const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Contratista) => boolean }[] = [
+  { key: 'devueltas', label: 'Cuentas devueltas por corregir', seccion: 'cuentas', test: (c) => c.cuentas[0]?.estado === 'Devuelta con observaciones' },
+  { key: 'incompletas', label: 'Cuentas con datos por completar', seccion: 'cuentas', test: (c) => Boolean(c.cuentas[0] && camposFaltantes(c.cuentas[0]).length > 0) },
+  { key: 'sinCuenta', label: 'Personas sin cuenta de cobro', seccion: 'cuentas', test: (c) => c.cuentas.length === 0 },
+  { key: 'documentos', label: 'Documentos incompletos', seccion: 'personal', test: (c) => c.documentosCompletos !== 'Sí' },
+  { key: 'contrato', label: 'En jurídica, sin contrato recibido', seccion: 'personal', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato) },
+  { key: 'cedula', label: 'Personas sin cédula', seccion: 'personal', test: (c) => !c.cedula },
 ];
 
-export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado, onLoaded, topBar }) => {
+export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado, onLoaded, topBar, seccion, onSeccion }) => {
   const { canEdit, user } = useAuth();
   const editable = canEdit('contratacion');
+  const canDelete = editable && user.isAdmin;
+  const enCuentas = seccion === 'cuentas';
   const projectId = currentProject?.id ?? '';
   const isEnabled = Boolean(enabledProjectIds?.includes(projectId));
 
   const [contratistas, setContratistas] = useState<Contratista[] | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const [tab, setTab] = useState<Tab>('contratacion');
   const [search, setSearch] = useState('');
   const [cargo, setCargo] = useState('');
   const [municipio, setMunicipio] = useState('');
@@ -60,7 +62,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [pendiente, setPendiente] = useState('');
   const [page, setPage] = useState(1);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [drawer, setDrawer] = useState<{ id: string | null; tab?: FichaTab; cuenta?: CuentaDraft; notice?: string } | null>(null);
+  const [drawer, setDrawer] = useState<{ id: string | null; cuenta?: CuentaDraft; notice?: string } | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [generatePeriodo, setGeneratePeriodo] = useState(todayIso().slice(0, 7));
@@ -99,7 +101,15 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     void load();
   }, [load]);
 
-  useEffect(() => setPage(1), [tab, search, cargo, municipio, documentos, estado, periodo, pendiente]);
+  // Cambiar de sección cierra la ficha y suelta el filtro de la otra.
+  useEffect(() => {
+    setDrawer(null);
+    setIsGenerateOpen(false);
+    setNotice('');
+    setPendiente((prev) => (PENDIENTES.find((p) => p.key === prev)?.seccion === seccion ? prev : ''));
+  }, [seccion]);
+
+  useEffect(() => setPage(1), [seccion, search, cargo, municipio, documentos, estado, periodo, pendiente]);
 
   const all = contratistas ?? [];
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
@@ -108,16 +118,16 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const periodos = useMemo(() => unique(all.flatMap((c) => c.cuentas.map((cuenta) => cuenta.periodo))).reverse(), [contratistas]);
 
   const estadoDe = (c: Contratista) => cuentaVisible(c, periodo)?.estado ?? SIN_CUENTA;
-  const pendienteActivo = PENDIENTES.find((p) => p.key === pendiente);
+  const pendienteActivo = PENDIENTES.find((p) => p.key === pendiente && p.seccion === seccion);
   const base = all.filter((c) => {
     if (pendienteActivo && !pendienteActivo.test(c)) return false;
     if (cargo && c.cargo !== cargo) return false;
     if (municipio && c.municipio !== municipio) return false;
-    if (tab === 'contratacion' && documentos && c.documentosCompletos !== documentos) return false;
+    if (!enCuentas && documentos && c.documentosCompletos !== documentos) return false;
     const query = normalizeText(search);
     return !query || normalizeText(`${fullName(c)} ${c.cedula} ${c.numeroContrato} ${c.celular} ${c.celular2}`).includes(query);
   });
-  const visible = tab === 'cuentas' && estado ? base.filter((c) => estadoDe(c) === estado) : base;
+  const visible = enCuentas && estado ? base.filter((c) => estadoDe(c) === estado) : base;
   const countByEstado = (e: string) => base.filter((c) => estadoDe(c) === e).length;
 
   const aprobadas = all.filter((c) => ['Aprobada', 'Enviada a pago', 'Pagada'].includes(estadoDe(c))).length;
@@ -127,6 +137,10 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   // Crecimiento real: quienes inician este mes frente a los que ya estaban.
   const nuevos = all.filter((c) => c.fechaInicio?.startsWith(todayIso().slice(0, 7))).length;
   const crecimiento = nuevos > 0 && total > nuevos ? Math.round((nuevos / (total - nuevos)) * 100) : 0;
+  const incompletas = all.filter((c) => {
+    const cuenta = cuentaVisible(c, periodo);
+    return cuenta !== null && camposFaltantes(cuenta).length > 0;
+  }).length;
   const pendientes: Pendiente[] = PENDIENTES.map(({ key, label, test }) => ({ key, label, count: all.filter(test).length })).filter((p) => p.count > 0);
 
   const pages = Math.max(1, Math.ceil(visible.length / POR_PAGINA));
@@ -136,16 +150,12 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const firstPage = Math.max(1, Math.min(currentPage - 2, pages - 4));
   const pageNumbers = Array.from({ length: Math.min(5, pages) }, (_, i) => firstPage + i);
 
-  const selectTab = (next: Tab) => {
-    setTab(next);
-    if (pendienteActivo && pendienteActivo.tab !== next) setPendiente('');
-  };
   const selectPendiente = (key: string) => {
     const target = PENDIENTES.find((p) => p.key === key);
     if (!target) return;
     setSearch(''); setCargo(''); setMunicipio(''); setDocumentos(''); setEstado(''); setPeriodo('');
-    setTab(target.tab);
     setPendiente(key);
+    onSeccion(target.seccion);
   };
 
   const quickSave = async (id: string, body: Record<string, unknown>) => {
@@ -193,6 +203,34 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     }
   };
 
+  const handleDeleteCuenta = async (c: Contratista, cuenta: CuentaCobro) => {
+    if (!window.confirm(`¿Eliminar la cuenta de ${fmtPeriodo(cuenta.periodo)} de ${fullName(c)}? Esta acción no se puede deshacer.`)) return;
+    setSavingId(cuenta.id);
+    setError('');
+    setNotice('');
+    try {
+      await contratacionRequest('DELETE', { kind: 'contratacionCuenta', id: cuenta.id });
+      await load();
+      setNotice(`Se eliminó la cuenta de ${fmtPeriodo(cuenta.periodo)} de ${fullName(c)}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No fue posible eliminar la cuenta.');
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  // En Cuentas abre de una vez la cuenta que muestra la fila (o una nueva).
+  const openRow = (c: Contratista) => {
+    if (!enCuentas || !editable) return setDrawer({ id: c.id });
+    const cuenta = cuentaVisible(c, periodo);
+    setDrawer({ id: c.id, cuenta: cuenta ? { id: cuenta.id, form: {} } : { id: null, form: { periodo: periodo || todayIso().slice(0, 7) } } });
+  };
+  // Los controles de la fila y la selección de texto no abren la ficha.
+  const handleRowClick = (event: React.MouseEvent, c: Contratista) => {
+    if ((event.target as Element).closest('button, select, a, input') || window.getSelection()?.toString()) return;
+    openRow(c);
+  };
+
   const handleGenerate = async (event: React.FormEvent) => {
     event.preventDefault();
     setSavingId('generate');
@@ -204,7 +242,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
       });
       await load();
       setIsGenerateOpen(false);
-      setTab('cuentas');
       setEstado('');
       if (created > 0) setPeriodo(generatePeriodo);
       setNotice(created > 0
@@ -246,10 +283,10 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     <div id="view-contratacion" className="mx-auto max-w-[110rem] space-y-3.5">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex items-center gap-4">
-          <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-blue-200/80 text-blue-600"><Handshake className="h-11 w-11" /></div>
+          <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-blue-200/80 text-blue-600">{enCuentas ? <CircleDollarSign className="h-10 w-10" /> : <Handshake className="h-11 w-11" />}</div>
           <div>
-            <h2 className="text-3xl font-extrabold tracking-tight text-[#0b1a3a]">Contratación</h2>
-            <p className="mt-0.5 text-sm text-slate-600">Personal contratado y cuentas de cobro de {currentProject?.name}.</p>
+            <h2 className="text-3xl font-extrabold tracking-tight text-[#0b1a3a]">{enCuentas ? 'Cuentas de cobro' : 'Personal'}</h2>
+            <p className="mt-0.5 text-sm text-slate-600">{enCuentas ? 'Cuentas de cobro del personal de' : 'Personal contratado de'} {currentProject?.name}.</p>
           </div>
         </div>
         <div className="ml-auto flex min-w-0 flex-col items-end gap-2">
@@ -266,10 +303,12 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                 </>
               )}
             </Dropdown>
-            {editable && (
+            {editable && enCuentas && (
+              <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={total === 0} className={secondary}><CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas del mes</button>
+            )}
+            {editable && !enCuentas && (
               <>
                 <button type="button" onClick={() => setIsImportOpen(true)} className={secondary}><Download className="h-4 w-4 text-blue-600" /> Importar</button>
-                <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={total === 0} className={secondary}><CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas del mes</button>
                 <button type="button" onClick={() => setDrawer({ id: null })} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-[#0b6bff] px-4 py-2 text-[13px]! font-bold! text-white shadow-md shadow-blue-600/25 hover:from-blue-700 hover:to-blue-600"><Plus className="h-4 w-4" /> Nuevo contratista</button>
               </>
             )}
@@ -292,30 +331,35 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
       {notice && <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800" role="status">{notice}</p>}
 
       {contratistas !== null && (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5">
-          <Kpi tone="blue" icon={Users} label="Personal" value={String(total)} hint={`${fmtMoney(all.reduce((sum, c) => sum + (c.honorarios ?? 0), 0))} al mes`}
-            trend={crecimiento > 0 ? { text: `${crecimiento}%`, title: `${nuevos} inician este mes` } : undefined} />
-          <Kpi tone="green" icon={FileCheck} label="Documentos completos" parte={completos} total={total} title={`${all.filter((c) => c.documentosCompletos === 'No').length} marcados en No`} />
-          <Kpi tone="violet" icon={Scale} label="Contratos recibidos" parte={recibidos} total={total} title={`${all.filter((c) => c.fechaSolicitudJuridica && !c.fechaRecepcionContrato).length} en jurídica`} />
-          <Kpi tone="orange" icon={CircleCheck} label="Cuentas aprobadas" parte={aprobadas} total={total} title={periodo ? fmtPeriodo(periodo) : 'Última cuenta de cada persona'} />
-          <Kpi tone="teal" icon={CalendarClock} label="Cuentas devueltas" value={String(all.filter((c) => estadoDe(c) === 'Devuelta con observaciones').length)} hint="Esperando corrección" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {enCuentas ? (
+            <>
+              <Kpi tone="orange" icon={CircleCheck} label="Cuentas aprobadas" parte={aprobadas} total={total} title={periodo ? fmtPeriodo(periodo) : 'Última cuenta de cada persona'} />
+              <Kpi tone="green" icon={CircleDollarSign} label="Cuentas pagadas" parte={all.filter((c) => estadoDe(c) === 'Pagada').length} total={total} title={periodo ? fmtPeriodo(periodo) : 'Última cuenta de cada persona'} />
+              <Kpi tone="teal" icon={CalendarClock} label="Cuentas devueltas" value={String(all.filter((c) => estadoDe(c) === 'Devuelta con observaciones').length)} hint="Esperando corrección" />
+              <Kpi tone="violet" icon={FileCheck} label="Datos por completar" value={String(incompletas)} hint="Cuentas con campos obligatorios vacíos" />
+            </>
+          ) : (
+            <>
+              <Kpi tone="blue" icon={Users} label="Personal" value={String(total)} hint={`${fmtMoney(all.reduce((sum, c) => sum + (c.honorarios ?? 0), 0))} al mes`}
+                trend={crecimiento > 0 ? { text: `${crecimiento}%`, title: `${nuevos} inician este mes` } : undefined} />
+              <Kpi tone="green" icon={FileCheck} label="Documentos completos" parte={completos} total={total} title={`${all.filter((c) => c.documentosCompletos === 'No').length} marcados en No`} />
+              <Kpi tone="violet" icon={Scale} label="Contratos recibidos" parte={recibidos} total={total} />
+              <Kpi tone="teal" icon={CalendarClock} label="En jurídica" value={String(all.filter((c) => c.fechaSolicitudJuridica && !c.fechaRecepcionContrato).length)} hint="Esperando contrato" />
+            </>
+          )}
         </div>
       )}
 
       <div className="overflow-hidden rounded-2xl border border-white bg-white shadow-lg shadow-blue-900/5">
         <div className="flex flex-wrap items-center gap-2 p-3.5">
-          <div className="flex gap-2" role="tablist" aria-label="Vista">
-            {([['contratacion', 'Proceso de contratación', List], ['cuentas', 'Cuentas de cobro', CircleDollarSign]] as [Tab, string, LucideIcon][]).map(([key, label, Icon]) => (
-              <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => selectTab(key)} className={`inline-flex items-center gap-2 whitespace-nowrap rounded-full px-4 py-2 text-[13px]! font-semibold! ${tab === key ? 'bg-gradient-to-r from-[#4f93ff] to-[#2f7bff] text-white shadow-md shadow-blue-500/25' : 'border border-blue-100 bg-[#f3f7ff] text-[#12295a] hover:border-blue-300'}`}><Icon className="h-4 w-4" /> {label}</button>
-            ))}
-          </div>
-          <div className="relative w-full sm:w-72 lg:ml-2 2xl:w-80">
+          <div className="relative w-full sm:w-80">
             <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
             <input type="search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por nombre, cédula o contrato..." aria-label="Buscar" className="w-full rounded-full border border-blue-100 bg-white py-2 pl-10 pr-3 text-[13px]! text-slate-800 outline-none focus:border-blue-500" />
           </div>
           <FilterSelect label="Cargo" value={cargo} onChange={setCargo}><option value="">Todos los cargos</option>{cargos.map((c) => <option key={c}>{c}</option>)}</FilterSelect>
           <FilterSelect label="Municipio" value={municipio} onChange={setMunicipio}><option value="">Todos los municipios</option>{municipios.map((m) => <option key={m}>{m}</option>)}</FilterSelect>
-          {tab === 'contratacion' ? (
+          {!enCuentas ? (
             <FilterSelect label="Documentos completos" value={documentos} onChange={setDocumentos}><option value="">Documentos: todos</option>{DOCUMENTOS_OPCIONES.map((o) => <option key={o}>{o}</option>)}</FilterSelect>
           ) : (
             <FilterSelect label="Mes" value={periodo} onChange={(v) => { setPeriodo(v); setEstado(''); }}><option value="">Última cuenta</option>{periodos.map((p) => <option key={p} value={p}>{fmtPeriodo(p)}</option>)}</FilterSelect>
@@ -326,7 +370,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           <span className="ml-auto whitespace-nowrap rounded-full bg-[#eef4ff] px-3 py-1 text-[13px] font-semibold text-[#12295a]">{visible.length} de {total}</span>
         </div>
 
-        {tab === 'cuentas' && all.length > 0 && (
+        {enCuentas && all.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-3.5 pb-3">
             {[...ESTADOS_CUENTA, SIN_CUENTA].map((e) => {
               const count = countByEstado(e);
@@ -355,7 +399,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                   <th className={`${TH} bg-[#eff5ff] pl-4 sm:sticky sm:left-0 sm:z-10`}>Contratista</th>
                   <th className={TH}>Acciones</th>
                   <th className={TH}>Cargo / municipio</th>
-                  {tab === 'contratacion' ? (
+                  {!enCuentas ? (
                     <>
                       <th className={TH}>Celular</th><th className={`${TH} text-right`}>Honorarios</th><th className={TH}>Solicitud docs.</th><th className={TH}>Docs. completos</th>
                       <th className={TH}>Solicitud jurídica</th><th className={TH}>Recepción contrato</th><th className={TH}>No. contrato</th><th className={TH}>Inicio</th><th className={TH}>Observaciones</th>
@@ -372,29 +416,30 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                 {rows.map((c) => {
                   const cuenta = cuentaVisible(c, periodo);
                   return (
-                    <tr key={c.id} className="group hover:bg-[#f6f9ff]">
+                    <tr key={c.id} onClick={(e) => handleRowClick(e, c)} className="group cursor-pointer hover:bg-[#f6f9ff]">
                       <td className={`${TD} min-w-56 bg-white pl-4 group-hover:bg-[#f6f9ff] sm:sticky sm:left-0 sm:z-10`}>
                         <div className="flex items-center gap-2.5">
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-500" aria-hidden="true"><User className="h-4 w-4 fill-current" /></span>
                           <div className="min-w-0">
-                            <button type="button" onClick={() => setDrawer({ id: c.id })} className="text-left text-[11.5px]! font-bold! leading-tight! text-[#0b1a3a] hover:text-blue-700 hover:underline">{fullName(c)}</button>
+                            <button type="button" onClick={() => openRow(c)} className="text-left text-[11.5px]! font-bold! leading-tight! text-[#0b1a3a] hover:text-blue-700 hover:underline">{fullName(c)}</button>
                             <p className="text-[11px] text-slate-500">No. {c.numero} - {c.cedula ? `C.C. ${c.cedula}` : 'Sin cédula'}</p>
                           </div>
                         </div>
                       </td>
                       <td className={`${TD} whitespace-nowrap`}>
                         <div className="flex items-center gap-1.5">
-                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'datos' })} aria-label={`${editable ? 'Editar' : 'Ver'} a ${fullName(c)}`} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-100 bg-[#f6f9ff] px-2.5 py-1 text-[11px]! font-semibold! text-[#12295a] hover:border-blue-400 hover:text-blue-700">
+                          <button type="button" onClick={() => openRow(c)} aria-label={`${editable ? 'Editar' : 'Ver'} a ${fullName(c)}`} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-100 bg-[#f6f9ff] px-2.5 py-1 text-[11px]! font-semibold! text-[#12295a] hover:border-blue-400 hover:text-blue-700">
                             {editable ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />} {editable ? 'Editar' : 'Ver'}
                           </button>
-                          <button type="button" onClick={() => setDrawer({ id: c.id, tab: 'cuentas' })} title="Cuentas de cobro" aria-label={`Cuentas de cobro de ${fullName(c)}`} className="rounded-lg border border-blue-100 bg-[#f6f9ff] p-1.5 text-[#12295a] hover:border-blue-400 hover:text-blue-700"><Receipt className="h-3.5 w-3.5" /></button>
-                          {editable && (
-                            <button type="button" onClick={() => void handleDelete(c)} disabled={savingId !== null} title="Eliminar" aria-label={`Eliminar a ${fullName(c)}`} className="rounded-lg border border-blue-100 bg-[#f6f9ff] p-1.5 text-[#12295a] hover:border-rose-300 hover:text-rose-600 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /></button>
+                          {canDelete && (!enCuentas || cuenta) && (
+                            <button type="button" onClick={() => void (enCuentas && cuenta ? handleDeleteCuenta(c, cuenta) : handleDelete(c))} disabled={savingId !== null} title="Eliminar"
+                              aria-label={enCuentas && cuenta ? `Eliminar cuenta de ${fmtPeriodo(cuenta.periodo)} de ${fullName(c)}` : `Eliminar a ${fullName(c)}`}
+                              className="rounded-lg border border-blue-100 bg-[#f6f9ff] p-1.5 text-[#12295a] hover:border-rose-300 hover:text-rose-600 disabled:opacity-50"><Trash2 className="h-3.5 w-3.5" /></button>
                           )}
                         </div>
                       </td>
                       <td className={`${TD} min-w-40 text-[11px]! font-semibold leading-tight`}>{c.cargo || '—'}<p className="text-[10.5px] font-normal text-slate-600">{c.municipio || '—'}</p></td>
-                      {tab === 'contratacion' ? (
+                      {!enCuentas ? (
                         <>
                           <td className={`${TD} whitespace-nowrap font-medium`}>{c.celular || '—'}{c.celular2 && <p className="text-[11px] text-slate-500">{c.celular2}</p>}</td>
                           <td className={`${TD} whitespace-nowrap text-right font-bold text-[#1d4697]`}>{fmtMoney(c.honorarios)}</td>
@@ -414,7 +459,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           <td className={`${TD} whitespace-nowrap`}>No. {cuenta.numero}<p className="text-[11px] text-slate-500">{fmtPeriodo(cuenta.periodo)}</p></td>
                           <td className={TD}>
                             <PillSelect label={`Estado de la cuenta de ${fullName(c)}`} value={cuenta.estado} options={ESTADOS_CUENTA} style={ESTADO_STYLE} disabled={!editable || savingId !== null} onChange={(next) => handleEstado(c, cuenta, next)} />
-                            <Faltantes cuenta={cuenta} onOpen={() => setDrawer({ id: c.id, tab: 'cuentas' })} />
+                            <Faltantes cuenta={cuenta} onOpen={() => openRow(c)} />
                           </td>
                           <td className={TD}>{fmtDate(cuenta.fechaRecepcion)}</td>
                           <td className={TD}>{fmtDate(cuenta.fechaDevolucion)}</td>
@@ -459,13 +504,14 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           contratista={drawerContratista}
           projectId={projectId}
           canEdit={editable}
+          canDelete={canDelete}
           cargos={cargos}
           municipios={municipios}
-          initialTab={drawer.tab}
+          seccion={seccion}
           initialCuenta={drawer.cuenta}
           initialNotice={drawer.notice}
           onClose={() => setDrawer(null)}
-          onCreated={(id) => setDrawer({ id, tab: 'cuentas', notice: 'Contratista creado. Ya puedes agregar sus cuentas de cobro.' })}
+          onCreated={(id) => setDrawer({ id, notice: 'Contratista creado.' })}
           onDelete={handleDelete}
           onChanged={load}
         />

@@ -53,8 +53,8 @@ const PUNTO: Record<Situacion, string> = {
   pendiente: 'border-slate-300 bg-white text-transparent',
 };
 
-const PasoLinea: React.FC<{ paso: Paso; situacion: Situacion; isLast: boolean; children: React.ReactNode }> = ({ paso, situacion, isLast, children }) => (
-  <li className="relative flex gap-3 pb-4 last:pb-0" data-paso={paso.estado} data-situacion={situacion}>
+const PasoLinea: React.FC<{ paso: Paso; situacion: Situacion; isLast: boolean; onClick?: () => void; children: React.ReactNode }> = ({ paso, situacion, isLast, onClick, children }) => (
+  <li onClick={onClick} className={`relative flex gap-3 pb-4 last:pb-0 ${onClick ? 'cursor-pointer hover:bg-blue-50/60' : ''}`} data-paso={paso.estado} data-situacion={situacion}>
     {!isLast && <span aria-hidden="true" className={`absolute left-[9px] top-5 bottom-0 w-0.5 ${situacion === 'hecho' || situacion === 'actual' ? 'bg-emerald-300' : 'bg-slate-200'}`} />}
     <span aria-hidden="true" className={`relative z-10 mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${PUNTO[situacion]}`}>
       {situacion === 'falta' ? <AlertTriangle className="h-2.5 w-2.5" /> : <Check className="h-2.5 w-2.5" />}
@@ -66,13 +66,14 @@ const PasoLinea: React.FC<{ paso: Paso; situacion: Situacion; isLast: boolean; c
 interface CuentaTimelineProps {
   cuenta: CuentaCobro;
   canEdit: boolean;
+  canDelete: boolean;
   defaultOpen: boolean;
   onEdit: (form: Partial<CuentaForm>, foco: string) => void;
   onDelete: () => void;
 }
 
 // Lectura: cada paso de la cuenta, qué fecha tiene y qué le falta.
-export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit, defaultOpen, onEdit, onDelete }) => {
+export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const faltan = camposFaltantes(cuenta);
   const pasos = PASOS.filter((paso) => !paso.opcional || tuvoDevolucion(cuenta));
@@ -95,7 +96,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit,
           {canEdit && (
             <>
               <button type="button" onClick={() => onEdit({}, '')} aria-label={`Editar cuenta de ${mes}`} className="text-slate-400 hover:text-blue-600"><Pencil className="h-3.5 w-3.5" /></button>
-              <button type="button" onClick={onDelete} aria-label={`Eliminar cuenta de ${mes}`} className="text-slate-400 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+              {canDelete && <button type="button" onClick={onDelete} aria-label={`Eliminar cuenta de ${mes}`} className="text-slate-400 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>}
             </>
           )}
         </div>
@@ -108,8 +109,10 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit,
               const situacion = situacionDe(paso, cuenta, faltan);
               const fecha = paso.fecha ? cuenta[paso.fecha] : null;
               const avanza = situacion === 'pendiente' && orden(paso.estado) > orden(cuenta.estado);
+              const editar = () => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado) as Partial<CuentaForm>) : {}, paso.fecha ?? '');
               return (
-                <PasoLinea key={paso.estado} paso={paso} situacion={situacion} isLast={i === pasos.length - 1}>
+                // El botón de texto sube el clic a la fila: un solo manejador.
+                <PasoLinea key={paso.estado} paso={paso} situacion={situacion} isLast={i === pasos.length - 1} onClick={canEdit ? editar : undefined}>
                   <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                     <p className={`font-semibold ${situacion === 'pendiente' ? 'text-slate-400' : 'text-slate-900'}`}>{paso.titulo}</p>
                     <div className="flex items-center gap-3">
@@ -117,7 +120,6 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ cuenta, canEdit,
                       {canEdit && (paso.fecha || avanza) && (
                         <button
                           type="button"
-                          onClick={() => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado) as Partial<CuentaForm>) : {}, paso.fecha ?? '')}
                           aria-label={`${avanza ? 'Registrar' : fecha ? 'Editar' : 'Completar'} ${paso.titulo} de ${mes}`}
                           className="text-[11px] font-semibold text-blue-600 hover:underline"
                         >
@@ -151,13 +153,14 @@ interface CuentaEditorProps {
   initial: CuentaForm;
   foco: string; // campo del paso desde el que se entró
   isSaving: boolean;
+  onTouched: () => void; // hay cambios sin guardar
   onCancel: () => void;
   onSave: (cuenta: CuentaForm) => void;
 }
 
 // Edición: la misma línea con todos sus campos. Lo obligatorio depende del
 // estado elegido y se valida completo al guardar.
-export const CuentaEditor: React.FC<CuentaEditorProps> = ({ initial, foco, isSaving, onCancel, onSave }) => {
+export const CuentaEditor: React.FC<CuentaEditorProps> = ({ initial, foco, isSaving, onTouched, onCancel, onSave }) => {
   const [form, setForm] = useState<CuentaForm>(initial);
   const [conDevolucion, setConDevolucion] = useState(tuvoDevolucion(initial));
   const set = (key: keyof CuentaForm) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
@@ -170,12 +173,13 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ initial, foco, isSav
   const label = (campo: CampoCuenta) => `${CAMPO_CUENTA_LABEL[campo]}${req(campo) ? ' *' : ''}`;
 
   const quitarDevolucion = () => {
+    onTouched();
     setConDevolucion(false);
     setForm((prev) => ({ ...prev, fechaDevolucion: '', motivoDevolucion: '', fechaRecepcionCorregida: '' }));
   };
 
   return (
-    <form onSubmit={(e) => { e.preventDefault(); onSave(form); }} className="rounded-xl border border-blue-200 bg-blue-50/30 p-3 text-xs" aria-label="Editar cuenta de cobro">
+    <form onChange={onTouched} onSubmit={(e) => { e.preventDefault(); onSave(form); }} className="rounded-xl border border-blue-200 bg-blue-50/30 p-3 text-xs" aria-label="Editar cuenta de cobro">
       <fieldset disabled={isSaving} className="space-y-4">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
