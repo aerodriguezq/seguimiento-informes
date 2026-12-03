@@ -49,7 +49,7 @@ import { DriveLinksView } from './components/drive/DriveLinksView';
 import { UsersManagementView, AuthorizedUser, SweepConfig, EmailLogEntry } from './components/users/UsersManagementView';
 import { FileCleanerView } from './components/files/FileCleanerView';
 import { PerformanceView } from './components/metrics/PerformanceView';
-import { ContratacionView } from './components/contratacion/ContratacionView';
+import { ContratacionSpace } from './components/contratacion/ContratacionSpace';
 import { contratacionRequest } from './components/contratacion/contratacionShared';
 import { useAuth } from './auth/AuthContext';
 import { CheckCircle2, Info, X } from 'lucide-react';
@@ -252,8 +252,9 @@ export default function App() {
   // config_home en una pestaña nueva, o alguien entra por deep-link directo
   // a un módulo puntual) arranca derecho en 'config', porque esa pestaña
   // nueva no tiene por dónde pasar por el hub primero.
-  const [space, setSpace] = useState<'hub' | 'informes' | 'config'>(() => {
+  const [space, setSpace] = useState<'hub' | 'informes' | 'config' | 'contratacion'>(() => {
     const matched = PATH_TO_MODULE[location.pathname];
+    if (matched === 'contratacion') return canView('contratacion') ? 'contratacion' : 'hub';
     return matched && CONFIG_MODULES.includes(matched) ? 'config' : 'hub';
   });
 
@@ -281,6 +282,9 @@ export default function App() {
     const matched = PATH_TO_MODULE[location.pathname];
     if (matched && canViewModule(matched)) {
       setActiveModule(matched);
+      // Contratación no vive en el shell de Informes: su URL abre su propio
+      // espacio, y salir de ella (p.ej. botón Atrás) vuelve al hub.
+      setSpace((prev) => (matched === 'contratacion' ? 'contratacion' : prev === 'contratacion' ? 'hub' : prev));
     } else {
       navigate('/dashboard', { replace: true });
     }
@@ -1837,7 +1841,20 @@ export default function App() {
       <HomeHubView
         onEnterReports={() => setSpace('informes')}
         canOpenSettings={canViewModule('lists')}
+        canOpenContratacion={canView('contratacion')}
         onLogout={logout}
+      />
+    );
+  }
+
+  if (space === 'contratacion') {
+    return (
+      <ContratacionSpace
+        projects={projects}
+        enabledProjectIds={contratacionProjectIds}
+        isLoading={isLoadingWorkspace}
+        error={workspaceError}
+        onGoHome={() => { setSpace('hub'); navigate('/dashboard'); }}
       />
     );
   }
@@ -1954,7 +1971,6 @@ export default function App() {
         projects={projects}
         reports={reports}
         isCurrentProjectSuspended={isCurrentProjectSuspended}
-        isContratacionActive={Boolean(contratacionProjectIds?.includes(currentProjectId))}
         isMobileOpen={isMobileSidebarOpen}
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
         onGoHome={() => { setSpace('hub'); navigate('/dashboard'); }}
@@ -2133,10 +2149,6 @@ export default function App() {
 
           {!isLoadingWorkspace && !workspaceError && activeModule === 'seguimiento' && (
             <SeguimientoModule currentProjectId={currentProjectId} />
-          )}
-
-          {!isLoadingWorkspace && !workspaceError && activeModule === 'contratacion' && (
-            <ContratacionView currentProject={currentProject} projects={projects} enabledProjectIds={contratacionProjectIds} />
           )}
 
           {!isLoadingWorkspace && !workspaceError && activeModule === 'peticiones' && (

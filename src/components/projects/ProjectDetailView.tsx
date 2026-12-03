@@ -917,7 +917,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
               </div>
             )}
 
-            {/* Muestra la ventana de Contratación en el menú de este proyecto */}
+            {/* Incluye este proyecto en el espacio de Contratación */}
             {user?.isAdmin && (
               <div className="flex items-center gap-2.5 px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-lg">
                 <div className="text-left">
@@ -938,7 +938,7 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                   className={`relative inline-flex h-5 w-9 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
                     isContratacionActive ? 'bg-indigo-600' : 'bg-slate-300'
                   }`}
-                  title={isContratacionActive ? 'Ocultar Contratación en este proyecto' : 'Mostrar Contratación en este proyecto'}
+                  title={isContratacionActive ? 'Quitar este proyecto de Contratación' : 'Incluir este proyecto en Contratación'}
                 >
                   <span
                     className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow-sm ring-0 transition duration-200 ease-in-out ${
