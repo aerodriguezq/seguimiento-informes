@@ -186,6 +186,7 @@ export type ActiveModule =
   | 'users'
   | 'file_cleaner'
   | 'performance'
+  | 'contratacion'
   // Panel de entrada del espacio de Configuración (ver ConfigOverview) --
   // no es una vista de datos como las demás, solo el landing con las dos
   // zonas (Seguimiento de Informes / GeoCampo) desde donde se entra a cada

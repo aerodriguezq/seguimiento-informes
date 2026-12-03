@@ -9,6 +9,7 @@ import {
   BellRing,
   ChevronRight,
   Inbox,
+  UserCheck,
   Sprout,
   Info,
   X,
@@ -28,6 +29,8 @@ interface SidebarProps {
   projects: Project[];
   reports: Report[];
   isCurrentProjectSuspended: boolean;
+  // Contratación se activa por proyecto, además del permiso por usuario.
+  isContratacionActive: boolean;
   // Drawer de móvil -- hoy la barra siempre se renderizaba a ancho fijo
   // sin ocultarse en pantallas angostas; el disparador vive en Header.tsx
   // (botón hamburguesa) y el estado en App.tsx.
@@ -107,6 +110,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   projects,
   reports,
   isCurrentProjectSuspended,
+  isContratacionActive,
   isMobileOpen,
   onCloseMobile,
   onGoHome,
@@ -239,6 +243,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           badge: peticionesCount !== null && peticionesCount > 0 ? peticionesCount : undefined,
           badgeColor: 'bg-amber-500/20 text-amber-300',
           visible: canView('peticiones'),
+        },
+        {
+          kind: 'leaf',
+          id: 'contratacion',
+          label: 'Contratación & Cuentas',
+          icon: UserCheck,
+          visible: canView('contratacion') && isContratacionActive,
         },
       ],
     },

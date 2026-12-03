@@ -69,6 +69,7 @@ const MODULES: { key: PermissionModule; label: string; defaultLevel: PermissionL
   { key: 'seguimiento', label: 'Seguimiento', defaultLevel: 'edit' },
   { key: 'peticiones', label: 'Peticiones', defaultLevel: 'edit' },
   { key: 'file_cleaner', label: 'Limpieza de Archivos', defaultLevel: 'none' },
+  { key: 'contratacion', label: 'Contratación', defaultLevel: 'none' },
 ];
 
 const PERMISSION_LABEL: Record<PermissionLevel, string> = { none: 'Sin acceso', view: 'Solo ver', edit: 'Editar' };
