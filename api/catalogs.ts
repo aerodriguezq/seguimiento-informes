@@ -1444,4 +1444,7 @@ async function handler(
   }
 }
 
+// Leer documentos con el OCR de Google (Contratación) puede tardar.
+export const config = { maxDuration: 60 };
+
 export default withApiMetrics('catalogs', handler);

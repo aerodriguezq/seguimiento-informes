@@ -3,6 +3,12 @@ import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from '
 import { CAMPO_CUENTA_LABEL, COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
 import { readSheetsToken } from './google-oauth.js';
 import { getSheetValues, getSpreadsheetInfo } from './google-sheets.js';
+import { getDriveAccessToken } from './google-drive.js';
+import {
+  DriveError, descargarParaVer, esCarpeta, extraerTexto, idDeEnlaceDrive, listarArchivos, mensajeDeLectura, metadatos, sePuedeLeer, sePuedeVer,
+  type ArchivoDrive,
+} from './contratacion-documentos.js';
+import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, clasificarDocumento, contieneCedula } from './contratacion-documentos-tipos.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -12,7 +18,7 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
-  'contratacionGenerar', 'contratacionImport', 'contratacionHoja',
+  'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -343,6 +349,13 @@ export async function handleContratacion(
       }
     }
 
+    // Documentos de Drive de una cuenta de cobro (ver documentosDeCuenta).
+    if (kind === 'contratacionDocumentos' || kind === 'contratacionArchivo') {
+      const cuentaId = parseId(request.method === 'GET' ? request.query.cuentaId : data.cuentaId, 'La cuenta');
+      await assertProject(await projectOfCuenta(sql, cuentaId));
+      return await documentosDeCuenta(request, response, sql, kind, cuentaId, data);
+    }
+
     // Importación de la plantilla. Agrega a quien falta y, a quien ya existe,
     // solo le completa los campos vacíos: nunca pisa lo escrito en la app.
     // Con dryRun devuelve el plan sin guardar nada.
@@ -424,7 +437,8 @@ export async function handleContratacion(
     if (error instanceof HttpError) return fail(error.status, error.message, error.meta);
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
     if (code === '42P01') {
-      const migracion = String((error as Error).message).includes('contratacion_hojas') ? '061' : '060';
+      const mensaje = String((error as Error).message);
+      const migracion = mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
     }
     if (code === '23503') return fail(404, 'El proyecto o el contratista ya no existe.');
@@ -576,4 +590,219 @@ function planificar(rows: any[], contratistas: any[], cuentas: any[], periodo: s
     }
   });
   return { entradas, plan };
+}
+
+// ---------------------------------------------------------------------------
+// Documentos de Google Drive de una cuenta de cobro.
+//
+// GET  contratacionDocumentos ?cuentaId          → vínculo y documentos
+// GET  contratacionDocumentos ?cuentaId&fileId   → texto reconocido de uno
+// POST contratacionDocumentos {cuentaId, url?}   → vincula (url), desvincula
+//      (url vacía) o, sin url, vuelve a revisar la carpeta. Lee lo pendiente
+//      hasta agotar el tiempo; si queda algo, `pendientes` > 0 y la pantalla
+//      vuelve a llamar.
+// PATCH contratacionDocumentos {cuentaId, fileId, tipo | releer}
+// GET  contratacionArchivo ?cuentaId&fileId      → el archivo (PDF o imagen)
+
+const PRESUPUESTO_LECTURA_MS = 35000;
+
+async function cuentaDeGoogleConectada(sql: SqlClient): Promise<{ token: string; email: string }> {
+  const [session] = (await sql`
+    SELECT token_json, google_email FROM google_drive_sessions WHERE expires_at > NOW() ORDER BY created_at DESC LIMIT 1
+  `) as any[];
+  if (!session) throw new HttpError(409, 'No hay una cuenta de Google conectada en la app. Un administrador debe conectarla desde Fuentes Drive.');
+  try {
+    return { token: await getDriveAccessToken(session.token_json), email: String(session.google_email ?? '') };
+  } catch (error) {
+    throw new HttpError(409, error instanceof Error ? error.message : 'La cuenta de Google conectada ya no es válida.');
+  }
+}
+
+const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
+  const [vinculo] = (await sql`
+    SELECT url, nombre, es_carpeta AS "esCarpeta", TO_CHAR(revisada_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS "revisadaEn"
+    FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}
+  `) as any[];
+  const rows = (await sql`
+    SELECT file_id AS "fileId", nombre, mime_type AS "mimeType", tamano, enlace, tipo AS "tipoOcr", tipo_manual AS "tipoManual",
+      cedula_encontrada AS "cedulaEncontrada", error, LEFT(texto, 300) AS extracto
+    FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY nombre
+  `) as any[];
+  const documentos = rows.map((row) => ({
+    fileId: row.fileId,
+    nombre: row.nombre,
+    mimeType: row.mimeType,
+    tamano: row.tamano === null ? null : Number(row.tamano),
+    enlace: row.enlace,
+    tipo: row.tipoManual ?? row.tipoOcr,
+    tipoOcr: row.tipoOcr,
+    manual: row.tipoManual !== null,
+    leido: row.tipoOcr !== null,
+    cedulaEncontrada: row.cedulaEncontrada,
+    error: row.error,
+    extracto: row.extracto,
+    sePuedeVer: sePuedeVer(row.mimeType),
+  }));
+  return { vinculo: vinculo ?? null, documentos, pendientes: documentos.filter((doc) => !doc.leido).length };
+};
+
+function errorDeEnlace(error: unknown, email: string): never {
+  if (error instanceof DriveError && [403, 404].includes(error.status)) {
+    throw new HttpError(400, `La cuenta de Google conectada${email ? ` (${email})` : ''} no puede abrir ese enlace. Compártelo con ella o revisa el enlace.`);
+  }
+  if (error instanceof DriveError && error.status === 401) {
+    throw new HttpError(409, 'La conexión con la cuenta de Google ya no es válida. Vuelve a conectarla desde Fuentes Drive.');
+  }
+  throw error;
+}
+
+async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, email: string, rawUrl: string, quien: string) {
+  const id = idDeEnlaceDrive(rawUrl);
+  if (!id) throw new HttpError(400, 'Pega el enlace de una carpeta o de un archivo de Google Drive (https://drive.google.com/…).');
+  const archivo = await metadatos(token, id).catch((error) => errorDeEnlace(error, email));
+  const [actual] = (await sql`SELECT drive_id FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
+  if (actual && actual.drive_id !== archivo.id) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`;
+  await sql`
+    INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por)
+    VALUES (${cuentaId}, ${rawUrl.trim()}, ${archivo.id}, ${esCarpeta(archivo)}, ${archivo.name}, ${quien})
+    ON CONFLICT (cuenta_id) DO UPDATE SET url = EXCLUDED.url, drive_id = EXCLUDED.drive_id, es_carpeta = EXCLUDED.es_carpeta,
+      nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW()
+  `;
+}
+
+// Pone al día la lista con lo que hay en Drive: agrega lo nuevo, marca para
+// releer lo que cambió y quita lo que ya no está.
+async function revisarCarpeta(sql: SqlClient, cuentaId: number, token: string, email: string) {
+  const [vinculo] = (await sql`SELECT drive_id, es_carpeta FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
+  if (!vinculo) throw new HttpError(400, 'Esta cuenta no tiene documentos de Drive vinculados.');
+  const archivos: ArchivoDrive[] = await (vinculo.es_carpeta ? listarArchivos(token, vinculo.drive_id) : metadatos(token, vinculo.drive_id).then((a) => [a]))
+    .catch((error) => errorDeEnlace(error, email));
+  const existentes = new Map(((await sql`SELECT file_id, modificado FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`) as any[])
+    .map((row) => [row.file_id as string, row.modificado as string]));
+  for (const a of archivos) {
+    const tamano = a.size ? Number(a.size) : null;
+    const modificado = a.modifiedTime ?? '';
+    if (!existentes.has(a.id)) {
+      await sql`
+        INSERT INTO cuenta_cobro_documentos (cuenta_id, file_id, nombre, mime_type, tamano, modificado, enlace)
+        VALUES (${cuentaId}, ${a.id}, ${a.name}, ${a.mimeType}, ${tamano}, ${modificado}, ${a.webViewLink ?? ''})
+        ON CONFLICT DO NOTHING
+      `;
+    } else if (existentes.get(a.id) !== modificado) {
+      await sql`
+        UPDATE cuenta_cobro_documentos SET nombre = ${a.name}, mime_type = ${a.mimeType}, tamano = ${tamano}, modificado = ${modificado},
+          enlace = ${a.webViewLink ?? ''}, tipo = NULL, texto = '', cedula_encontrada = NULL, error = '', leido_en = NULL
+        WHERE cuenta_id = ${cuentaId} AND file_id = ${a.id}
+      `;
+    }
+  }
+  const vigentes = new Set(archivos.map((a) => a.id));
+  for (const fileId of existentes.keys()) {
+    if (!vigentes.has(fileId)) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}`;
+  }
+  await sql`UPDATE cuenta_cobro_drive SET revisada_en = NOW() WHERE cuenta_id = ${cuentaId}`;
+}
+
+async function leerPendientes(sql: SqlClient, cuentaId: number, token: string, inicio: number) {
+  const [persona] = (await sql`
+    SELECT c.cedula FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id WHERE cc.cuenta_id = ${cuentaId}
+  `) as any[];
+  const pendientes = (await sql`
+    SELECT file_id, nombre, mime_type FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} AND tipo IS NULL ORDER BY nombre
+  `) as any[];
+  for (const doc of pendientes) {
+    if (Date.now() - inicio > PRESUPUESTO_LECTURA_MS) break;
+    try {
+      if (!sePuedeLeer(doc.mime_type)) throw new DriveError(415, 'Este formato no se puede leer. Súbelo como PDF o imagen.');
+      const texto = await extraerTexto(token, { id: doc.file_id, name: doc.nombre, mimeType: doc.mime_type });
+      await sql`
+        UPDATE cuenta_cobro_documentos SET tipo = ${texto ? clasificarDocumento(texto, doc.nombre) : SIN_IDENTIFICAR}, texto = ${texto},
+          cedula_encontrada = ${contieneCedula(texto, persona?.cedula ?? '')},
+          error = ${texto ? '' : 'Google no encontró texto en el archivo.'}, leido_en = NOW()
+        WHERE cuenta_id = ${cuentaId} AND file_id = ${doc.file_id}
+      `;
+    } catch (error) {
+      if (error instanceof DriveError && error.status === 401) errorDeEnlace(error, '');
+      await sql`
+        UPDATE cuenta_cobro_documentos SET tipo = ${SIN_IDENTIFICAR}, texto = '', cedula_encontrada = NULL, error = ${mensajeDeLectura(error)}, leido_en = NOW()
+        WHERE cuenta_id = ${cuentaId} AND file_id = ${doc.file_id}
+      `;
+    }
+  }
+}
+
+async function documentosDeCuenta(
+  request: VercelRequest,
+  response: VercelResponse,
+  sql: SqlClient,
+  kind: 'contratacionDocumentos' | 'contratacionArchivo',
+  cuentaId: number,
+  data: any,
+) {
+  const ok = (payload: unknown) => response.status(200).json({ data: payload, meta: {}, errors: [] });
+  const fileId = text(request.method === 'GET' ? request.query.fileId : data.fileId);
+  const documento = async () => {
+    const [row] = (await sql`
+      SELECT file_id, nombre, mime_type, texto FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}
+    `) as any[];
+    if (!row) throw new HttpError(404, 'Ese documento ya no está en la carpeta de la cuenta.');
+    return row;
+  };
+
+  if (kind === 'contratacionArchivo' && request.method === 'GET') {
+    const row = await documento();
+    const { token } = await cuentaDeGoogleConectada(sql);
+    try {
+      const archivo = await metadatos(token, row.file_id);
+      const { tipo, contenido } = await descargarParaVer(token, archivo);
+      response.setHeader('Content-Type', tipo);
+      response.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(archivo.name)}`);
+      response.setHeader('Cache-Control', 'private, max-age=300');
+      response.setHeader('X-Content-Type-Options', 'nosniff');
+      response.setHeader('Content-Security-Policy', 'sandbox');
+      return response.status(200).send(contenido);
+    } catch (error) {
+      if (error instanceof DriveError && (error.status === 413 || error.status === 415)) throw new HttpError(error.status, error.message);
+      errorDeEnlace(error, '');
+    }
+  }
+
+  if (kind !== 'contratacionDocumentos') throw new HttpError(405, 'Operación no soportada.');
+
+  if (request.method === 'GET') {
+    if (fileId) return ok({ texto: (await documento()).texto });
+    return ok(await fetchDocumentos(sql, cuentaId));
+  }
+
+  if (request.method === 'PATCH') {
+    await documento();
+    if (data.releer) {
+      await sql`UPDATE cuenta_cobro_documentos SET tipo = NULL, error = '' WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}`;
+    } else {
+      const tipo = text(data.tipo);
+      if (tipo && ![...TIPOS_DOCUMENTO, SIN_IDENTIFICAR].includes(tipo)) throw new HttpError(400, 'Ese tipo de documento no existe.');
+      await sql`UPDATE cuenta_cobro_documentos SET tipo_manual = ${tipo || null} WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}`;
+    }
+    return ok(await fetchDocumentos(sql, cuentaId));
+  }
+
+  if (request.method === 'POST') {
+    const inicio = Date.now();
+    if (typeof data.url === 'string' && !data.url.trim()) {
+      await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`;
+      await sql`DELETE FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`;
+      return ok(await fetchDocumentos(sql, cuentaId));
+    }
+    const { token, email } = await cuentaDeGoogleConectada(sql);
+    if (typeof data.url === 'string') {
+      const user = await getSessionUser(request, sql);
+      await vincularDrive(sql, cuentaId, token, email, data.url, user?.email ?? '');
+    }
+    // Al seguir leyendo (continuar) no hace falta volver a listar la carpeta.
+    if (!data.continuar) await revisarCarpeta(sql, cuentaId, token, email);
+    await leerPendientes(sql, cuentaId, token, inicio);
+    return ok(await fetchDocumentos(sql, cuentaId));
+  }
+
+  throw new HttpError(405, 'Operación no soportada.');
 }

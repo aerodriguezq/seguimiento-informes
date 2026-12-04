@@ -222,6 +222,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                   <CuentaEditor
                     key={cuenta.id}
                     contratista={contratista}
+                    cuentaId={cuenta.id}
                     numero={cuenta.numero}
                     initial={{ ...pickForm(EMPTY_CUENTA, cuenta), ...editing.form }}
                     foco={editing.foco ?? ''}

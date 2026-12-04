@@ -6,6 +6,7 @@ import {
 } from './contratacionShared';
 import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { DateInput, Field, INPUT } from './contratacionFields';
+import { DocumentosCuenta } from './DocumentosCuenta';
 
 export const EMPTY_CUENTA = {
   periodo: '', estado: 'Pendiente por radicar', fechaRecepcion: '', fechaDevolucion: '', motivoDevolucion: '',
@@ -176,12 +177,14 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
           <Plus className="h-3 w-3" /> Registrar devolución
         </button>
       )}
+      <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
     </article>
   );
 };
 
 interface CuentaEditorProps {
   contratista: Contratista;
+  cuentaId?: string; // sin él (cuenta nueva) no hay documentos
   numero: number | null; // null = cuenta nueva
   initial: CuentaForm;
   foco: string; // campo del paso desde el que se entró
@@ -193,7 +196,7 @@ interface CuentaEditorProps {
 
 // Edición: la misma línea con todos sus campos. Lo obligatorio depende del
 // estado elegido y se valida completo al guardar.
-export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
+export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaId, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
   const [form, setForm] = useState<CuentaForm>(initial);
   const formRef = useRef<HTMLFormElement>(null);
   const [conDevolucion, setConDevolucion] = useState(tuvoDevolucion(initial));
@@ -222,49 +225,53 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, numero,
   };
 
   return (
-    <form ref={formRef} onChange={onTouched} onSubmit={(e) => { e.preventDefault(); onSave(form); }} className={`${RECUADRO} text-xs`} aria-label="Editar cuenta de cobro">
-      <DatosCuenta contratista={contratista} datos={form} titulo={numero === null ? 'Cuenta nueva' : `Cuenta No. ${numero}${form.periodo ? ` · ${fmtPeriodo(form.periodo)}` : ''}`} />
-      <div className="my-4">
-        <LineaPasos datos={form} faltan={faltan} pasos={pasos} mes={form.periodo ? fmtPeriodo(form.periodo) : 'la cuenta nueva'} onPaso={isSaving ? undefined : irAPaso} />
-      </div>
-      <fieldset disabled={isSaving} className="space-y-4 border-t border-blue-100 pt-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
-          <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
-          <Field label="Estado de la cuenta *">
-            <ListaDesplegable label="Estado de la cuenta *" value={form.estado} opciones={aOpciones(ESTADOS_CUENTA)} className={INPUT}
-              onChange={(estado) => { onTouched(); setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, estado) as Partial<CuentaForm>) })); }} />
-          </Field>
-          {pasos.map((paso) => paso.fecha && (
-            <Field key={paso.fecha} label={label(paso.fecha)}>
-              <DateInput name={paso.fecha} value={form[paso.fecha]} onChange={set(paso.fecha)} required={req(paso.fecha)} autoFocus={foco === paso.fecha} />
-            </Field>
-          ))}
+    <article className={`${RECUADRO} text-xs`}>
+      <form ref={formRef} onChange={onTouched} onSubmit={(e) => { e.preventDefault(); onSave(form); }} aria-label="Editar cuenta de cobro">
+        <DatosCuenta contratista={contratista} datos={form} titulo={numero === null ? 'Cuenta nueva' : `Cuenta No. ${numero}${form.periodo ? ` · ${fmtPeriodo(form.periodo)}` : ''}`} />
+        <div className="my-4">
+          <LineaPasos datos={form} faltan={faltan} pasos={pasos} mes={form.periodo ? fmtPeriodo(form.periodo) : 'la cuenta nueva'} onPaso={isSaving ? undefined : irAPaso} />
         </div>
-        {muestraDevolucion && (
-          <Field label={label('motivoDevolucion')}>
-            <textarea rows={2} value={form.motivoDevolucion} required={req('motivoDevolucion')} autoFocus={foco === 'motivoDevolucion'} onChange={(e) => set('motivoDevolucion')(e.target.value)} className={INPUT} />
+        <fieldset disabled={isSaving} className="space-y-4 border-t border-blue-100 pt-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+            <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
+            <Field label="Estado de la cuenta *">
+              <ListaDesplegable label="Estado de la cuenta *" value={form.estado} opciones={aOpciones(ESTADOS_CUENTA)} className={INPUT}
+                onChange={(estado) => { onTouched(); setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, estado) as Partial<CuentaForm>) })); }} />
+            </Field>
+            {pasos.map((paso) => paso.fecha && (
+              <Field key={paso.fecha} label={label(paso.fecha)}>
+                <DateInput name={paso.fecha} value={form[paso.fecha]} onChange={set(paso.fecha)} required={req(paso.fecha)} autoFocus={foco === paso.fecha} />
+              </Field>
+            ))}
+          </div>
+          {muestraDevolucion && (
+            <Field label={label('motivoDevolucion')}>
+              <textarea rows={2} value={form.motivoDevolucion} required={req('motivoDevolucion')} autoFocus={foco === 'motivoDevolucion'} onChange={(e) => set('motivoDevolucion')(e.target.value)} className={INPUT} />
+            </Field>
+          )}
+
+          {muestraDevolucion ? (
+            !estadoDeDevolucion && <button type="button" onClick={quitarDevolucion} className="text-[11px] font-semibold text-slate-500 hover:text-rose-700 hover:underline"><span className="text-[11px]">Quitar devolución y corrección</span></button>
+          ) : (
+            <button type="button" onClick={() => setConDevolucion(true)} className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"><Plus className="h-3 w-3" /> <span className="text-[11px]">Agregar devolución y corrección</span></button>
+          )}
+
+          <Field label="Observaciones cuenta de cobro">
+            <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
           </Field>
+        </fieldset>
+        {faltan.length > 0 && (
+          <p className="mt-3 flex items-start gap-1.5 text-amber-800" role="status">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Para "{form.estado}" falta: {faltan.map((campo) => CAMPO_CUENTA_LABEL[campo]).join(', ')}.
+          </p>
         )}
-
-        {muestraDevolucion ? (
-          !estadoDeDevolucion && <button type="button" onClick={quitarDevolucion} className="text-[11px] font-semibold text-slate-500 hover:text-rose-700 hover:underline"><span className="text-[11px]">Quitar devolución y corrección</span></button>
-        ) : (
-          <button type="button" onClick={() => setConDevolucion(true)} className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"><Plus className="h-3 w-3" /> <span className="text-[11px]">Agregar devolución y corrección</span></button>
-        )}
-
-        <Field label="Observaciones cuenta de cobro">
-          <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
-        </Field>
-      </fieldset>
-      {faltan.length > 0 && (
-        <p className="mt-3 flex items-start gap-1.5 text-amber-800" role="status">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Para "{form.estado}" falta: {faltan.map((campo) => CAMPO_CUENTA_LABEL[campo]).join(', ')}.
-        </p>
-      )}
-      <div className="mt-3 flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
-        <button type="submit" disabled={isSaving} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">Guardar cuenta</button>
-      </div>
-    </form>
+        <div className="mt-3 flex justify-end gap-2">
+          <button type="button" onClick={onCancel} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
+          <button type="submit" disabled={isSaving} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">Guardar cuenta</button>
+        </div>
+      </form>
+      {/* Fuera del formulario: tiene el suyo y no cuenta como cambio sin guardar. */}
+      {cuentaId && <DocumentosCuenta cuentaId={cuentaId} mes={form.periodo ? fmtPeriodo(form.periodo) : `la cuenta No. ${numero}`} canEdit={!isSaving} />}
+    </article>
   );
 };
