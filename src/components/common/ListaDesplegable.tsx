@@ -12,6 +12,13 @@ const ALTO_MAX = 288;
 const ALTO_MIN = 140;
 const MARGEN = 8;
 
+const dentroDeFijo = (el: HTMLElement) => {
+  for (let n: HTMLElement | null = el; n && n !== document.body; n = n.parentElement) {
+    if (getComputedStyle(n).position === 'fixed') return true;
+  }
+  return false;
+};
+
 interface PanelProps {
   anchor: React.RefObject<HTMLElement | null>;
   id: string;
@@ -27,7 +34,8 @@ interface PanelProps {
 
 // Va en un portal para que no la recorten las tablas con desplazamiento.
 // - En la página: posición del documento; si no cabe, la página crece y baja.
-// - En una ventana (role="dialog"): fija; se acorta a lo que haya debajo.
+// - En una ventana (algo con position: fixed): fija; se acorta a lo que haya
+//   debajo.
 const Panel: React.FC<PanelProps> = ({ anchor, id, label, opciones, value, activo, onActivo, onElegir, onCerrar, absorbe }) => {
   const ref = useRef<HTMLUListElement>(null);
   const [pos, setPos] = useState<React.CSSProperties>({ position: 'fixed', top: 0, left: 0, visibility: 'hidden' });
@@ -35,7 +43,7 @@ const Panel: React.FC<PanelProps> = ({ anchor, id, label, opciones, value, activ
   useLayoutEffect(() => {
     const el = anchor.current;
     if (!el) return;
-    const enVentana = Boolean(el.closest('[role="dialog"]'));
+    const enVentana = dentroDeFijo(el);
     const alto = Math.min(ALTO_MAX, opciones.length * 32 + 16);
     const libre = () => window.innerHeight - el.getBoundingClientRect().bottom - 4 - MARGEN;
     if (enVentana && libre() < alto) el.scrollIntoView({ block: 'start' });
@@ -82,9 +90,9 @@ const Panel: React.FC<PanelProps> = ({ anchor, id, label, opciones, value, activ
     // El portal sigue burbujeando por React: sin stopPropagation, elegir una
     // opción también contaría como clic en la fila de la tabla.
     <div onClick={(e) => e.stopPropagation()}>
-    {absorbe && <div className="fixed inset-0 z-[69]" aria-hidden="true" onMouseDown={(e) => e.preventDefault()} onClick={onCerrar} />}
+    {absorbe && <div className="fixed inset-0 z-[999]" aria-hidden="true" onMouseDown={(e) => e.preventDefault()} onClick={onCerrar} />}
     <ul ref={ref} id={id} role="listbox" aria-label={label} style={pos}
-      className="z-[70] overflow-y-auto overscroll-contain rounded-xl border border-blue-100 bg-white py-1 font-sans text-[13px] text-slate-800 shadow-xl shadow-blue-900/15">
+      className="z-[1000] overflow-y-auto overscroll-contain rounded-xl border border-blue-100 bg-white py-1 font-sans text-[13px] text-slate-800 shadow-xl shadow-blue-900/15">
       {opciones.map((o, i) => (
         <li key={o.value} id={`${id}-${i}`} role="option" aria-selected={o.value === value}
           // mousedown, no click: elige antes de que el campo pierda el foco.
@@ -108,11 +116,13 @@ interface ListaDesplegableProps {
   onChange: (value: string) => void;
   className: string; // aspecto del botón
   disabled?: boolean;
+  id?: string; // para <label htmlFor>
+  placeholder?: string; // si el valor no está entre las opciones
 }
 
 export const aOpciones = (values: readonly string[]): Opcion[] => values.map((v) => ({ value: v, label: v }));
 
-export const ListaDesplegable: React.FC<ListaDesplegableProps> = ({ label, value, opciones, onChange, className, disabled }) => {
+export const ListaDesplegable: React.FC<ListaDesplegableProps> = ({ label, value, opciones, onChange, className, disabled, id: htmlId, placeholder }) => {
   const ref = useRef<HTMLButtonElement>(null);
   const id = useId();
   const [abierta, setAbierta] = useState(false);
@@ -151,11 +161,11 @@ export const ListaDesplegable: React.FC<ListaDesplegableProps> = ({ label, value
 
   return (
     <>
-      <button ref={ref} type="button" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={abierta} aria-controls={abierta ? id : undefined}
+      <button ref={ref} id={htmlId} type="button" role="combobox" aria-label={label} aria-haspopup="listbox" aria-expanded={abierta} aria-controls={abierta ? id : undefined}
         aria-activedescendant={abierta ? `${id}-${activo}` : undefined} disabled={disabled}
         onClick={() => (abierta ? setAbierta(false) : abrir())} onKeyDown={onKeyDown}
         className={`flex items-center justify-between gap-2 text-left ${className}`}>
-        <span className="min-w-0 truncate">{opciones[actual]?.label ?? value}</span>
+        <span className={`min-w-0 truncate ${actual < 0 && placeholder ? 'opacity-60' : ''}`}>{opciones[actual]?.label ?? (placeholder || value)}</span>
         <ChevronDown className="h-4 w-4 shrink-0 opacity-70" aria-hidden="true" />
       </button>
       {abierta && <Panel anchor={ref} id={id} label={label} opciones={opciones} value={value} activo={activo} onActivo={setActivo} onElegir={elegir} onCerrar={() => setAbierta(false)} absorbe />}

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Inbox, Plus, Pencil, Trash2, X, Search, BellRing, FolderOpen, Upload, FileText, CheckCircle2, XCircle, FileSpreadsheet, Settings, Save } from 'lucide-react';
+import { ListaDesplegable } from '../common/ListaDesplegable';
 import { AreaConsolida, Contact, Empresa, Peticion, PeticionesConfig, Project, SemaforoStatus } from '../../types';
 import { SemaforoBadge } from '../common/SemaforoBadge';
 import { useAuth } from '../../auth/AuthContext';
@@ -178,12 +179,16 @@ const PeticionForm: React.FC<{
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <label className="block text-[11px] font-semibold text-slate-700 mb-1">{FIELD_LABEL.empresa} *</label>
-        <select value={form.empresaId} onChange={set('empresaId')} className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-teal-600 bg-white">
-          <option value="">Selecciona una empresa...</option>
-          {empresas.map((e) => (
-            <option key={e.id} value={e.id}>{e.name}{e.code ? ` (${e.code})` : ''}</option>
-          ))}
-        </select>
+        <ListaDesplegable
+          label={FIELD_LABEL.empresa}
+          value={form.empresaId}
+          onChange={(v) => onChange({ ...form, empresaId: v })}
+          opciones={[
+            { value: '', label: 'Selecciona una empresa...' },
+            ...empresas.map((e) => ({ value: e.id, label: `${e.name}${e.code ? ` (${e.code})` : ''}` })),
+          ]}
+          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-teal-600 bg-white"
+        />
         <p className="mt-1 text-[10.5px] text-slate-400">El radicado se genera solo: año-empresa-consecutivo.</p>
       </div>
       <div>
@@ -200,15 +205,19 @@ const PeticionForm: React.FC<{
       </div>
       <div>
         <label className="block text-[11px] font-semibold text-slate-700 mb-1">{FIELD_LABEL.areaConsolida}</label>
-        <select value={form.areaConsolida} onChange={set('areaConsolida')} className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-teal-600 bg-white">
-          <option value="">Selecciona un área...</option>
-          {areasConsolida.map((a) => (
-            <option key={a.id} value={a.name}>{a.name}</option>
-          ))}
-          {form.areaConsolida && !areasConsolida.some((a) => a.name === form.areaConsolida) && (
-            <option value={form.areaConsolida}>{form.areaConsolida} (no está en la lista)</option>
-          )}
-        </select>
+        <ListaDesplegable
+          label={FIELD_LABEL.areaConsolida}
+          value={form.areaConsolida}
+          onChange={(v) => onChange({ ...form, areaConsolida: v })}
+          opciones={[
+            { value: '', label: 'Selecciona un área...' },
+            ...areasConsolida.map((a) => ({ value: a.name, label: a.name })),
+            ...(form.areaConsolida && !areasConsolida.some((a) => a.name === form.areaConsolida)
+              ? [{ value: form.areaConsolida, label: `${form.areaConsolida} (no está en la lista)` }]
+              : []),
+          ]}
+          className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-teal-600 bg-white"
+        />
       </div>
       <div className="sm:col-span-2">
         <label className="block text-[11px] font-semibold text-slate-700 mb-1">{FIELD_LABEL.areasIntervienen}</label>

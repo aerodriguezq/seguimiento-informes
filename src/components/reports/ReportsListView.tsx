@@ -37,6 +37,7 @@ import {
   CalendarDays,
   BellRing,
 } from 'lucide-react';
+import { ListaDesplegable } from '../common/ListaDesplegable';
 
 interface ReportsListViewProps {
   reports: Report[];
@@ -314,38 +315,31 @@ export const ReportsListView: React.FC<ReportsListViewProps> = ({
 
           {/* Report Type Filter */}
           <div>
-            <select
+            <ListaDesplegable
               id="reports-type-filter"
+              label="Tipo de informe"
               value={selectedType}
-              onChange={(e) => setSelectedType(e.target.value)}
+              onChange={setSelectedType}
+              opciones={[{ value: 'all', label: 'Todos los tipos de informe' }, ...reportTypes.map((t) => ({ value: t.id, label: `${t.code} - ${t.name}` }))]}
               className="w-full px-3 py-2 text-xs bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition-all text-slate-800"
-            >
-              <option value="all">Todos los tipos de informe</option>
-              {reportTypes.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.code} - {t.name}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           {/* Status Filter */}
           <div>
-            <select
+            <ListaDesplegable
               id="reports-status-filter"
+              label="Estado del informe"
               value={selectedStatus}
-              onChange={(e) => setSelectedStatus(e.target.value)}
+              onChange={setSelectedStatus}
+              opciones={[
+                { value: 'all', label: 'Todos los estados' },
+                ...stepBreakdown.map((group) => ({ value: group.name, label: `${group.name} (${group.count})` })),
+                { value: 'vencidos', label: 'Solo Vencidos' },
+                { value: 'proximos', label: 'Solo Próximos a Vencer' },
+              ]}
               className="w-full px-3 py-2 text-xs bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 transition-all text-slate-800"
-            >
-              <option value="all">Todos los estados</option>
-              {stepBreakdown.map((group) => (
-                <option key={group.name} value={group.name}>
-                  {group.name} ({group.count})
-                </option>
-              ))}
-              <option value="vencidos">Solo Vencidos</option>
-              <option value="proximos">Solo Próximos a Vencer</option>
-            </select>
+            />
           </div>
         </div>
 

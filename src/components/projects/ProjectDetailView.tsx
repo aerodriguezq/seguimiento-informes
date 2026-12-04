@@ -63,6 +63,7 @@ import {
   Link2,
   ExternalLink,
 } from 'lucide-react';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 
 interface ProjectDetailViewProps {
   project: Project;
@@ -2146,20 +2147,18 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
               />
             </div>
 
-            <select
+            <ListaDesplegable
+              label="Estado del informe"
               value={reportFilterStatus}
-              onChange={(e) => setReportFilterStatus(e.target.value)}
+              onChange={setReportFilterStatus}
+              opciones={[
+                { value: 'all', label: 'Todos los estados' },
+                ...projectStepBreakdown.map((group) => ({ value: group.name, label: `${group.name} (${group.count})` })),
+                { value: 'vencidos', label: 'Solo Vencidos' },
+                { value: 'proximos', label: 'Próximos a vencer' },
+              ]}
               className="px-2.5 py-1 text-xs bg-white border border-slate-200 rounded-lg text-slate-700"
-            >
-              <option value="all">Todos los estados</option>
-              {projectStepBreakdown.map((group) => (
-                <option key={group.name} value={group.name}>
-                  {group.name} ({group.count})
-                </option>
-              ))}
-              <option value="vencidos">Solo Vencidos</option>
-              <option value="proximos">Próximos a vencer</option>
-            </select>
+            />
           </div>
         </div>
 
@@ -2320,15 +2319,17 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">
                   Tipo de Alerta
                 </label>
-                <select
+                <ListaDesplegable
+                  label="Tipo de Alerta"
                   value={newAlertType}
-                  onChange={(e) => setNewAlertType(e.target.value as any)}
-                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
-                >
-                  <option value="Preventiva">Preventiva (Aviso anticipado)</option>
-                  <option value="Vencimiento">Vencimiento (Crítica al límite)</option>
-                  <option value="Seguimiento">Seguimiento (Recordatorio recurrente)</option>
-                </select>
+                  onChange={(v) => setNewAlertType(v as any)}
+                  opciones={[
+                    { value: 'Preventiva', label: 'Preventiva (Aviso anticipado)' },
+                    { value: 'Vencimiento', label: 'Vencimiento (Crítica al límite)' },
+                    { value: 'Seguimiento', label: 'Seguimiento (Recordatorio recurrente)' },
+                  ]}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+                />
               </div>
 
               <div>
@@ -2418,15 +2419,13 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Tipo</label>
-                  <select
+                  <ListaDesplegable
+                    label="Tipo"
                     value={modTipo}
-                    onChange={(e) => setModTipo(e.target.value as 'Adición' | 'Prórroga' | 'Suspensión')}
-                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
-                  >
-                    <option value="Adición">Adición</option>
-                    <option value="Prórroga">Prórroga</option>
-                    <option value="Suspensión">Suspensión</option>
-                  </select>
+                    onChange={(v) => setModTipo(v as 'Adición' | 'Prórroga' | 'Suspensión')}
+                    opciones={aOpciones(['Adición', 'Prórroga', 'Suspensión'])}
+                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+                  />
                 </div>
               </div>
 
@@ -2609,14 +2608,13 @@ export const ProjectDetailView: React.FC<ProjectDetailViewProps> = ({
                 </div>
                 <div>
                   <label className="block font-semibold text-slate-700 mb-1">Estado</label>
-                  <select
+                  <ListaDesplegable
+                    label="Estado"
                     value={vpEstado}
-                    onChange={(e) => setVpEstado(e.target.value as 'Pendiente' | 'Pagado')}
-                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
-                  >
-                    <option value="Pendiente">Pendiente</option>
-                    <option value="Pagado">Pagado</option>
-                  </select>
+                    onChange={(v) => setVpEstado(v as 'Pendiente' | 'Pagado')}
+                    opciones={aOpciones(['Pendiente', 'Pagado'])}
+                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+                  />
                 </div>
               </div>
 

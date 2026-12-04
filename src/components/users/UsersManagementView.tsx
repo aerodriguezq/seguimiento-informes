@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { ShieldCheck, Plus, Trash2, Save, UserCog, ChevronDown, ChevronRight, ShieldAlert, Users as UsersIcon, RadioTower, Play, AlertTriangle, CheckCircle2, PauseCircle, Send, X } from 'lucide-react';
+import { ListaDesplegable } from '../common/ListaDesplegable';
 import type { PermissionModule, PermissionLevel } from '../../auth/AuthContext';
 
 export interface AuthorizedUser {
@@ -220,15 +221,13 @@ const UserRow: React.FC<{
                 {MODULES.map((m) => (
                   <div key={m.key} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs">
                     <span className="text-slate-700">{m.label}</span>
-                    <select
+                    <ListaDesplegable
+                      label={`Permiso de ${m.label}`}
                       value={permissions[m.key] ?? m.defaultLevel}
-                      onChange={(e) => setPermissions((prev) => ({ ...prev, [m.key]: e.target.value as PermissionLevel }))}
+                      onChange={(v) => setPermissions((prev) => ({ ...prev, [m.key]: v as PermissionLevel }))}
+                      opciones={(['none', 'view', 'edit'] as PermissionLevel[]).map((level) => ({ value: level, label: PERMISSION_LABEL[level] }))}
                       className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] outline-none focus:border-teal-600"
-                    >
-                      <option value="none">{PERMISSION_LABEL.none}</option>
-                      <option value="view">{PERMISSION_LABEL.view}</option>
-                      <option value="edit">{PERMISSION_LABEL.edit}</option>
-                    </select>
+                    />
                   </div>
                 ))}
               </div>

@@ -22,6 +22,7 @@ import {
   ChevronDown,
   Briefcase,
 } from 'lucide-react';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { useAuth } from '../../auth/AuthContext';
 
 interface MasterListsViewProps {
@@ -1532,18 +1533,13 @@ export const MasterListsView: React.FC<MasterListsViewProps> = ({
                   <label className="block font-semibold text-slate-700 mb-1">
                     Periodicidad
                   </label>
-                  <select
+                  <ListaDesplegable
+                    label="Periodicidad"
                     value={newTypePeriodicity}
-                    onChange={(e) => setNewTypePeriodicity(e.target.value as any)}
-                    className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
-                  >
-                    <option value="Mensual">Mensual</option>
-                    <option value="Bimestral">Bimestral</option>
-                    <option value="Trimestral">Trimestral</option>
-                    <option value="Semestral">Semestral</option>
-                    <option value="Anual">Anual</option>
-                    <option value="Único">Único</option>
-                  </select>
+                    onChange={(v) => setNewTypePeriodicity(v as any)}
+                    opciones={aOpciones(['Mensual', 'Bimestral', 'Trimestral', 'Semestral', 'Anual', 'Único'])}
+                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+                  />
                 </div>
 
                 <div>
@@ -1796,18 +1792,16 @@ export const MasterListsView: React.FC<MasterListsViewProps> = ({
               {/* Selector de alcance: plantilla general o proyecto específico */}
               <div className="rounded-lg border border-slate-200 p-3 space-y-1.5">
                 <label className="block text-[10.5px] font-semibold text-slate-500">Aplicar a</label>
-                <select
+                <ListaDesplegable
+                  label="Aplicar a"
                   value={stepsScopeProjectId ?? ''}
-                  onChange={(e) => setStepsScopeProjectId(e.target.value || null)}
+                  onChange={(v) => setStepsScopeProjectId(v || null)}
+                  opciones={[
+                    { value: '', label: 'Plantilla general (todos los proyectos)' },
+                    ...projectsForStepsModal.map((p) => ({ value: p.id, label: p.name })),
+                  ]}
                   className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500 bg-white"
-                >
-                  <option value="">Plantilla general (todos los proyectos)</option>
-                  {projectsForStepsModal.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+                />
                 <p className="text-[10.5px] text-slate-400 leading-relaxed">
                   {stepsScopeProjectId
                     ? 'Este proyecto usa su propio flujo (distinto de la plantilla general) para este tipo de informe.'

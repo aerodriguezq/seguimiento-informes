@@ -21,6 +21,7 @@ import {
   X,
   Info,
 } from 'lucide-react';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 
 interface NewReportWizardProps {
   projects: Project[];
@@ -390,36 +391,28 @@ export const NewReportWizard: React.FC<NewReportWizardProps> = ({
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Mes reportado
                   </label>
-                  <select
+                  <ListaDesplegable
                     id="wizard-period-month"
+                    label="Mes reportado"
                     value={selectedMonth}
-                    onChange={(e) => setSelectedMonth(e.target.value)}
+                    onChange={setSelectedMonth}
+                    opciones={aOpciones(MONTHS_LIST)}
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none"
-                  >
-                    {MONTHS_LIST.map((m) => (
-                      <option key={m} value={m}>
-                        {m}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                     Año de vigencia
                   </label>
-                  <select
+                  <ListaDesplegable
                     id="wizard-period-year"
-                    value={selectedYear}
-                    onChange={(e) => setSelectedYear(Number(e.target.value))}
+                    label="Año de vigencia"
+                    value={String(selectedYear)}
+                    onChange={(v) => setSelectedYear(Number(v))}
+                    opciones={YEARS_LIST.map((y) => ({ value: String(y), label: String(y) }))}
                     className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-slate-50 focus:bg-white focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 outline-none"
-                  >
-                    {YEARS_LIST.map((y) => (
-                      <option key={y} value={y}>
-                        {y}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
               </div>
 

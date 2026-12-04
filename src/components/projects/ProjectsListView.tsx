@@ -15,6 +15,7 @@ import {
   FileText,
   SlidersHorizontal,
 } from 'lucide-react';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 
 interface ProjectsListViewProps {
   projects: Project[];
@@ -217,17 +218,13 @@ export const ProjectsListView: React.FC<ProjectsListViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <select
+          <ListaDesplegable
+            label="Estado general"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={setStatusFilter}
+            opciones={[{ value: 'all', label: 'Todos los estados generales' }, ...aOpciones(['En Ejecución', 'En Inicio', 'En Cierre', 'Suspendido'])]}
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-indigo-500 text-slate-800"
-          >
-            <option value="all">Todos los estados generales</option>
-            <option value="En Ejecución">En Ejecución</option>
-            <option value="En Inicio">En Inicio</option>
-            <option value="En Cierre">En Cierre</option>
-            <option value="Suspendido">Suspendido</option>
-          </select>
+          />
         </div>
       </div>
 

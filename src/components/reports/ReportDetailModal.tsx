@@ -44,6 +44,7 @@ import {
   Trash2,
   Save,
 } from 'lucide-react';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 
 interface ReportDetailModalProps {
   report: Report;
@@ -562,15 +563,13 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">Mes</label>
-              <select
+              <ListaDesplegable
+                label="Mes"
                 value={editMonth}
-                onChange={(e) => setEditMonth(e.target.value)}
+                onChange={setEditMonth}
+                opciones={aOpciones(MONTHS_LIST)}
                 className="w-full max-w-xs px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-indigo-500 bg-white"
-              >
-                {MONTHS_LIST.map((m) => (
-                  <option key={m} value={m}>{m}</option>
-                ))}
-              </select>
+              />
               <p className="mt-1 text-[10.5px] text-slate-500">La fecha límite se recalcula sola según el paso final del flujo configurado para este tipo de informe.</p>
             </div>
             <p className="text-[10.5px] text-slate-500">
@@ -621,18 +620,15 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({
               {canEdit('reports') ? (
                 <div className="flex items-center gap-2 text-xs">
                   <label className="text-amber-800 font-semibold" htmlFor="primary-contact-select">Persona a cargo:</label>
-                  <select
+                  <ListaDesplegable
                     id="primary-contact-select"
+                    label="Persona a cargo"
                     value={report.primaryContactId}
-                    onChange={(e) => void handleChangePrimaryContact(e.target.value)}
+                    onChange={(v) => void handleChangePrimaryContact(v)}
                     disabled={isSavingPrimaryContact}
+                    opciones={[...(!primaryContact ? [{ value: '', label: 'Seleccionar...' }] : []), ...contacts.map((c) => ({ value: c.id, label: c.name }))]}
                     className="px-2 py-1 border border-amber-300 rounded-md bg-white font-semibold text-amber-900 disabled:opacity-50"
-                  >
-                    {!primaryContact && <option value="">Seleccionar...</option>}
-                    {contacts.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </select>
+                  />
                 </div>
               ) : (
                 <span className="text-xs text-amber-900">
@@ -1188,35 +1184,29 @@ export const ReportDetailModal: React.FC<ReportDetailModalProps> = ({
                               ? 'Generar observación y devolver a un paso anterior:'
                               : user.isAdmin ? 'Cambiar paso actual manualmente:' : 'Devolver a un paso anterior con observación:'}
                         </span>
-                        <select
+                        <ListaDesplegable
+                          label="Paso del flujo"
                           value={user.isAdmin ? (report.currentStepId ?? '') : ''}
-                          onChange={(e) => { if (e.target.value) handleOpenStepTransition(e.target.value); }}
+                          onChange={(v) => { if (v) handleOpenStepTransition(v); }}
+                          opciones={[
+                            ...(needsPlaceholder ? [{ value: '', label: 'Seleccionar paso...' }] : []),
+                            ...[...selectableSteps].sort((a, b) => a.order - b.order).map((s) => ({ value: s.id, label: `${s.order}. ${s.name}` })),
+                          ]}
                           className="w-full mt-1 px-2 py-1 border border-slate-200 rounded text-xs bg-slate-50 font-semibold"
-                        >
-                          {needsPlaceholder && <option value="">Seleccionar paso...</option>}
-                          {[...selectableSteps].sort((a, b) => a.order - b.order).map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.order}. {s.name}
-                            </option>
-                          ))}
-                        </select>
+                        />
                       </div>
                     );
                   })()
                 ) : (
                   <div className="p-3 bg-white border border-slate-200 rounded-lg text-xs">
                     <span className="text-slate-500 block">Cambiar estado manualmente:</span>
-                    <select
+                    <ListaDesplegable
+                      label="Estado del informe"
                       value={report.status}
-                      onChange={(e) => handleOpenTransition(e.target.value as ReportStatus)}
+                      onChange={(v) => handleOpenTransition(v as ReportStatus)}
+                      opciones={aOpciones(STATUS_SEQUENCE)}
                       className="w-full mt-1 px-2 py-1 border border-slate-200 rounded text-xs bg-slate-50 font-semibold"
-                    >
-                      {STATUS_SEQUENCE.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
+                    />
                   </div>
                 )}
               </div>

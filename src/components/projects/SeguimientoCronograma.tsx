@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CalendarRange, RefreshCw, AlertTriangle, Settings, Save, Search, ChevronDown, ChevronUp, Columns3, Printer, FolderOpen } from 'lucide-react';
+import { ListaDesplegable } from '../common/ListaDesplegable';
 import { useAuth } from '../../auth/AuthContext';
 import { SeguimientoGanttMensual } from './SeguimientoGanttMensual';
 
@@ -596,20 +597,18 @@ export const SeguimientoCronograma: React.FC<{ projectId: string; canEdit: boole
       <label htmlFor={`${idPrefix}-report`} className="block text-[11px] font-semibold text-slate-700 mb-1">
         Informe mensual ya entregado
       </label>
-      <select
+      <ListaDesplegable
         id={`${idPrefix}-report`}
+        label="Informe mensual ya entregado"
         value={reportId}
-        onChange={(e) => onReportIdChange(e.target.value)}
+        onChange={onReportIdChange}
         disabled={vinculaTodos}
+        opciones={[
+          { value: '', label: deliveredReports === null ? 'Cargando informes...' : 'Selecciona un informe entregado...' },
+          ...(deliveredReports ?? []).map((r) => ({ value: r.id, label: `${r.month} ${r.year} · ${r.typeName}` })),
+        ]}
         className="w-full px-2.5 py-1.5 text-xs border border-slate-200 rounded-lg outline-none focus:border-teal-600 bg-white disabled:bg-slate-100 disabled:text-slate-400"
-      >
-        <option value="">{deliveredReports === null ? 'Cargando informes...' : 'Selecciona un informe entregado...'}</option>
-        {(deliveredReports ?? []).map((r) => (
-          <option key={r.id} value={r.id}>
-            {r.month} {r.year} · {r.typeName}
-          </option>
-        ))}
-      </select>
+      />
       {deliveredReports && deliveredReports.length === 0 && !vinculaTodos && (
         <p className="mt-1 text-[10.5px] text-rose-600">
           Este proyecto todavía no tiene informes entregados -- entrega uno primero en Informes.

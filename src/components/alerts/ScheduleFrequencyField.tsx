@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 
 const PRESET_OPTIONS = [
   '5 días antes del vencimiento',
@@ -59,17 +60,13 @@ export const ScheduleFrequencyField: React.FC<ScheduleFrequencyFieldProps> = ({ 
       </div>
 
       {mode === 'preset' ? (
-        <select
+        <ListaDesplegable
+          label="Frecuencia"
           value={PRESET_OPTIONS.includes(value) ? value : PRESET_OPTIONS[0]}
-          onChange={(e) => onChange(e.target.value)}
-          className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
-        >
-          {PRESET_OPTIONS.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
+          onChange={onChange}
+          opciones={aOpciones(PRESET_OPTIONS)}
+          className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+        />
       ) : (
         <div className="flex items-center gap-1.5">
           <span className="whitespace-nowrap text-slate-500">Día</span>

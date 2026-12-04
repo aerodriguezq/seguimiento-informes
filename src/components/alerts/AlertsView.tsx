@@ -18,6 +18,7 @@ import {
   Edit2,
   Trash2,
 } from 'lucide-react';
+import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 
 interface AlertsViewProps {
   alerts: ScheduledAlert[];
@@ -207,16 +208,13 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto">
-          <select
+          <ListaDesplegable
+            label="Tipo de alerta"
             value={filterType}
-            onChange={(e) => setFilterType(e.target.value)}
+            onChange={setFilterType}
+            opciones={[{ value: 'all', label: 'Todos los tipos' }, ...aOpciones(['Preventiva', 'Vencimiento', 'Seguimiento'])]}
             className="px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-lg outline-none text-slate-800"
-          >
-            <option value="all">Todos los tipos</option>
-            <option value="Preventiva">Preventiva</option>
-            <option value="Vencimiento">Vencimiento</option>
-            <option value="Seguimiento">Seguimiento</option>
-          </select>
+          />
         </div>
       </div>
 
@@ -379,17 +377,13 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">
                   Proyecto objetivo
                 </label>
-                <select
+                <ListaDesplegable
+                  label="Proyecto objetivo"
                   value={projectId}
-                  onChange={(e) => setProjectId(e.target.value)}
-                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
-                >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name} ({p.bpin})
-                    </option>
-                  ))}
-                </select>
+                  onChange={setProjectId}
+                  opciones={projects.map((p) => ({ value: p.id, label: `${p.name} (${p.bpin})` }))}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+                />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -417,15 +411,17 @@ export const AlertsView: React.FC<AlertsViewProps> = ({
                 <label className="block font-semibold text-slate-700 mb-1">
                   Tipo de Alerta
                 </label>
-                <select
+                <ListaDesplegable
+                  label="Tipo de Alerta"
                   value={type}
-                  onChange={(e) => setType(e.target.value as any)}
-                  className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
-                >
-                  <option value="Preventiva">Preventiva (Aviso de corte próximo)</option>
-                  <option value="Vencimiento">Vencimiento (Crítica / Urgente)</option>
-                  <option value="Seguimiento">Seguimiento (Recordatorio recurrente)</option>
-                </select>
+                  onChange={(v) => setType(v as any)}
+                  opciones={[
+                    { value: 'Preventiva', label: 'Preventiva (Aviso de corte próximo)' },
+                    { value: 'Vencimiento', label: 'Vencimiento (Crítica / Urgente)' },
+                    { value: 'Seguimiento', label: 'Seguimiento (Recordatorio recurrente)' },
+                  ]}
+                  className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg outline-none focus:border-indigo-500"
+                />
               </div>
 
               <div>
