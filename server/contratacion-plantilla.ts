@@ -21,7 +21,8 @@ export function normalizeText(value: unknown): string {
 
 // Columnas de la plantilla, en su orden. La misma lista sirve para leerla y
 // para exportar, así lo exportado se puede volver a importar.
-export type Col = { header: string; key: string; group: 'datos' | 'contratacion' | 'cuenta'; type?: 'date' | 'money'; width: number };
+// opcional: se lee si viene en el archivo, pero no se exporta ni se avisa si falta.
+export type Col = { header: string; key: string; group: 'datos' | 'contratacion' | 'cuenta'; type?: 'date' | 'money'; width: number; opcional?: boolean };
 
 export const COLUMNS: Col[] = [
   { header: 'No.', key: 'numero', group: 'datos', width: 6 },
@@ -47,7 +48,7 @@ export const COLUMNS: Col[] = [
   { header: 'Fecha de recepción de la cuenta corregida', key: 'fechaRecepcionCorregida', group: 'cuenta', type: 'date', width: 18 },
   { header: 'Fecha de aprobación', key: 'fechaAprobacion', group: 'cuenta', type: 'date', width: 14 },
   { header: 'Fecha de envío a pago', key: 'fechaEnvioPago', group: 'cuenta', type: 'date', width: 14 },
-  { header: 'Observaciones cuenta de cobro', key: 'observaciones', group: 'cuenta', width: 40 },
+  { header: 'Observaciones cuenta de cobro', key: 'observaciones', group: 'cuenta', width: 40, opcional: true },
 ];
 
 export type FilaImportada = { fila: number; nombres: string; apellidos: string; honorarios: number | null; cargo: string; cuenta: Record<string, unknown> | null } & Record<string, unknown>;
@@ -70,7 +71,7 @@ export function leerPestana(grid: unknown[][], firstRow = 0): PlantillaLeida | n
   const cols = grid[headerRow].map((cell) => headerIndex.get(normalizeText(cell)) ?? null);
   const errores: string[] = [];
   const avisos: string[] = [];
-  const faltantes = COLUMNS.filter((col) => col.key !== 'numero' && !cols.includes(col)).map((col) => col.header);
+  const faltantes = COLUMNS.filter((col) => col.key !== 'numero' && !col.opcional && !cols.includes(col)).map((col) => col.header);
   if (faltantes.length > 0) avisos.push(`Columnas que no están en el archivo y quedarán vacías: ${faltantes.join(', ')}.`);
 
   const filas: FilaImportada[] = [];

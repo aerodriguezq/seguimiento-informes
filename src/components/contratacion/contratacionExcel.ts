@@ -22,9 +22,10 @@ export async function leerArchivo(buffer: ArrayBuffer): Promise<PlantillaLeida> 
 
 const toExcelDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
-// Solo se exporta: al importar, una columna que no está en la plantilla se ignora.
+// Las opcionales de la plantilla no se exportan. Devoluciones solo se exporta:
+// al importar, una columna que no está en la plantilla se ignora.
 const DEVOLUCIONES = 'devoluciones';
-const COLUMNS: Col[] = [...COLUMNAS_PLANTILLA, { header: 'Devoluciones', key: DEVOLUCIONES, group: 'cuenta', width: 60 }];
+const COLUMNS: Col[] = [...COLUMNAS_PLANTILLA.filter((col) => !col.opcional), { header: 'Devoluciones', key: DEVOLUCIONES, group: 'cuenta', width: 60 }];
 
 // "2 devoluciones · No. 2 pendiente de corrección" y, debajo, cada una con sus fechas y motivo.
 export function resumenDevoluciones(devoluciones: CuentaCobro['devoluciones'] | undefined): string {
