@@ -1,18 +1,18 @@
-import React, { useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, Trash2 } from 'lucide-react';
 import {
-  CampoCuenta, CAMPO_CUENTA_LABEL, Contratista, CuentaCobro, Devolucion, ESTADOS_CUENTA,
-  borradorNuevaDevolucion, cambioDeEstado, camposFaltantes, camposRequeridos, devolucionCerrada, fmtDate, fmtMoney, fmtPeriodo, fullName,
+  CampoCuenta, CAMPO_CUENTA_LABEL, Contratista, CuentaCobro, ESTADOS_CUENTA, ESTADOS_DE_DEVOLUCION,
+  cambioDeEstado, camposFaltantes, camposRequeridos, fmtDate, fmtMoney, fmtPeriodo, fullName,
 } from './contratacionShared';
 import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { DateInput, Field, INPUT } from './contratacionFields';
 import { DocumentosCuenta } from './DocumentosCuenta';
 import { BitacoraCuenta } from './BitacoraCuenta';
+import { DevolucionesCuenta } from './DevolucionesCuenta';
 
 export const EMPTY_CUENTA = {
   periodo: '', estado: 'Pendiente por radicar', fechaRecepcion: '', fechaDevolucion: '', motivoDevolucion: '',
   fechaRecepcionCorregida: '', fechaAprobacion: '', fechaEnvioPago: '', observaciones: '',
-  nuevaDevolucion: '', // '1' = los campos de devolución abren una devolución nueva
 };
 export type CuentaForm = typeof EMPTY_CUENTA;
 
@@ -41,28 +41,6 @@ const numerarPasos = (pasos: Paso[], numero: number) => (numero <= 1 ? pasos : p
   paso.estado === 'Devuelta con observaciones' ? { ...paso, titulo: `Devolución No. ${numero}` }
     : paso.estado === 'Corregida / recibida de nuevo' ? { ...paso, titulo: `Recepción corregida No. ${numero}` } : paso
 )));
-
-// Todas las devoluciones de la cuenta, en orden: cada una con su motivo y si
-// ya volvió corregida.
-const ListaDevoluciones: React.FC<{ devoluciones: Devolucion[]; titulo: string }> = ({ devoluciones, titulo }) => (
-  <section className="mt-3" aria-label={titulo}>
-    <h6 className="text-xs font-semibold text-rose-700">{titulo}</h6>
-    <ol className="mt-1.5 space-y-1.5">
-      {devoluciones.map((d) => (
-        <li key={d.numero} className="rounded-md border border-rose-100 bg-rose-50/60 px-3 py-1.5 text-xs">
-          <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-slate-700">
-            <strong className="text-rose-700">No. {d.numero}</strong>
-            <span>Devuelta: {fmtDate(d.fechaDevolucion)}</span>
-            {d.fechaRecepcionCorregida
-              ? <span>Recibida corregida: {fmtDate(d.fechaRecepcionCorregida)}</span>
-              : <span className="font-semibold text-amber-700">Pendiente de corrección</span>}
-          </div>
-          <p className={`whitespace-pre-wrap ${d.motivo ? 'text-slate-600' : 'font-semibold text-amber-700'}`}>{d.motivo ? `Motivo: ${d.motivo}` : 'Falta el motivo'}</p>
-        </li>
-      ))}
-    </ol>
-  </section>
-);
 
 type Datos = Pick<CuentaCobro, 'estado' | CampoCuenta> | CuentaForm;
 
@@ -104,7 +82,8 @@ const LineaPasos: React.FC<LineaPasosProps> = ({ datos, faltan, pasos, mes, onPa
       const fecha = paso.fecha ? datos[paso.fecha] : null;
       const avanza = situacion === 'pendiente' && orden(paso.estado) > orden(datos.estado);
       const devuelta = paso.estado === 'Devuelta con observaciones' && situacion !== 'pendiente';
-      const accion = avanza ? 'Registrar' : paso.fecha ? (fecha ? 'Editar' : 'Completar') : '';
+      // Los pasos de devolución se registran en la sección Devoluciones.
+      const accion = ESTADOS_DE_DEVOLUCION.includes(paso.estado) ? '' : avanza ? 'Registrar' : paso.fecha ? (fecha ? 'Editar' : 'Completar') : '';
       const contenido = (
         <>
           <span aria-hidden="true" className={`relative z-10 flex h-11 w-11 items-center justify-center rounded-full ${devuelta && situacion !== 'falta' ? 'bg-rose-500 text-white' : PUNTO[situacion]}`}>
@@ -140,8 +119,7 @@ const DatosCuenta: React.FC<{ contratista: Contratista; titulo: React.ReactNode;
       <div className="flex items-center gap-3"><span>Monto: {contratista.honorarios === null ? '—' : `COP ${fmtMoney(contratista.honorarios).replace('$ ', '')}`}</span>{acciones}</div>
     </div>
     <p>
-      {contratista.numeroContrato && <>Contrato: {contratista.numeroContrato}, </>}
-      Fecha de recepción: {datos.fechaRecepcion ? fmtDate(datos.fechaRecepcion) : '—'}, Identificación: {contratista.cedula || '—'}, Nombre: <span className="uppercase">{fullName(contratista)}</span>, Estado: <span className="uppercase">{datos.estado}</span>
+      Identificación (No. de contrato): {contratista.numeroContrato || 'sin contrato'}, Fecha de recepción: {datos.fechaRecepcion ? fmtDate(datos.fechaRecepcion) : '—'}, C.C.: {contratista.cedula || '—'}, Nombre: <span className="uppercase">{fullName(contratista)}</span>, Estado: <span className="uppercase">{datos.estado}</span>
     </p>
   </div>
 );
@@ -156,14 +134,14 @@ interface CuentaTimelineProps {
   defaultOpen: boolean;
   onEdit: (form: Partial<CuentaForm>, foco: string) => void;
   onDelete: () => void;
-  onObservacion: () => void;
+  onChanged: () => Promise<void>;
 }
 
-// Lo que cambia al guardar la cuenta (sin las observaciones, que van aparte).
+// Lo que cambia al guardar la cuenta: recarga el historial.
 const versionDe = (c: CuentaCobro) => [c.periodo, c.estado, c.fechaRecepcion, c.fechaDevolucion, c.motivoDevolucion, c.fechaRecepcionCorregida, c.fechaAprobacion, c.fechaEnvioPago, c.devoluciones.length].join('|');
 
 // Lectura: cada paso de la cuenta, qué fecha tiene y qué le falta.
-export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete, onObservacion }) => {
+export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete, onChanged }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const faltan = camposFaltantes(cuenta);
   const pasos = numerarPasos(PASOS.filter((paso) => !paso.opcional || tuvoDevolucion(cuenta)), cuenta.devoluciones.length);
@@ -201,34 +179,18 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
         <LineaPasos datos={cuenta} faltan={faltan} pasos={pasos} mes={mes}
           onPaso={canEdit ? (paso, avanza) => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado) as Partial<CuentaForm>) : {}, paso.fecha ?? '') : undefined} />
       </div>
-      {cuenta.devoluciones.length > 0 && <ListaDevoluciones devoluciones={cuenta.devoluciones} titulo={`Devoluciones (${cuenta.devoluciones.length})`} />}
-      {cuenta.devoluciones.length === 0 && tuvoDevolucion(cuenta) && (
-        <p className={`mt-3 text-xs ${cuenta.motivoDevolucion ? 'text-rose-700' : 'font-semibold text-amber-700'}`}>
-          {cuenta.motivoDevolucion ? <><strong>Motivo de devolución:</strong> {cuenta.motivoDevolucion}</> : 'Falta el motivo de devolución'}
-        </p>
-      )}
-      {canEdit && !tuvoDevolucion(cuenta) && orden(cuenta.estado) >= orden('Recibida') && orden(cuenta.estado) < orden('Aprobada') && (
-        <button type="button" onClick={() => onEdit(cambioDeEstado(cuenta, 'Devuelta con observaciones') as Partial<CuentaForm>, 'motivoDevolucion')} className="mt-3 inline-flex items-center gap-1 text-xs! font-semibold! text-rose-700 hover:underline">
-          <Plus className="h-3 w-3" /> Registrar devolución
-        </button>
-      )}
-      {canEdit && tuvoDevolucion(cuenta) && devolucionCerrada(cuenta) && orden(cuenta.estado) < orden('Aprobada') && (
-        <button type="button" onClick={() => onEdit(borradorNuevaDevolucion() as Partial<CuentaForm>, 'motivoDevolucion')} className="mt-3 inline-flex items-center gap-1 text-xs! font-semibold! text-rose-700 hover:underline">
-          <Plus className="h-3 w-3" /> Registrar otra devolución
-        </button>
-      )}
+      <DevolucionesCuenta cuenta={cuenta} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
       <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
-      <BitacoraCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} version={versionDe(cuenta)} onObservacion={onObservacion} />
+      <BitacoraCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} />
     </article>
   );
 };
 
 interface CuentaEditorProps {
   contratista: Contratista;
-  cuentaId?: string; // sin él (cuenta nueva) no hay documentos ni historial
-  devoluciones?: Devolucion[]; // las guardadas
+  guardada?: CuentaCobro; // sin ella (cuenta nueva) no hay devoluciones, documentos ni historial
   canDelete?: boolean;
-  onObservacion?: () => void;
+  onChanged?: () => Promise<void>;
   numero: number | null; // null = cuenta nueva
   initial: CuentaForm;
   foco: string; // campo del paso desde el que se entró
@@ -238,31 +200,43 @@ interface CuentaEditorProps {
   onSave: (cuenta: CuentaForm) => void;
 }
 
-// Edición: la misma línea con todos sus campos. Lo obligatorio depende del
-// estado elegido y se valida completo al guardar.
-export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaId, devoluciones = [], canDelete = false, onObservacion, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
+const CAMPOS_DEVOLUCION = ['fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida'] as const;
+
+// Edición: la misma línea con los datos de la cuenta. Las devoluciones no se
+// editan aquí: van en su sección, debajo, una por una.
+export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardada, canDelete = false, onChanged, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
   const [form, setForm] = useState<CuentaForm>(initial);
   const formRef = useRef<HTMLFormElement>(null);
-  const [conDevolucion, setConDevolucion] = useState(tuvoDevolucion(initial));
+  const articuloRef = useRef<HTMLElement>(null);
   const set = (key: keyof CuentaForm) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
+
+  // Registrar o corregir una devolución cambia el estado y sus datos en el
+  // servidor: el formulario los toma de ahí. Solo cuando cambian (no al abrir,
+  // que puede traer un estado propuesto desde la línea de tiempo).
+  const firmaGuardada = guardada ? [guardada.estado, guardada.fechaDevolucion, guardada.motivoDevolucion, guardada.fechaRecepcionCorregida, guardada.devoluciones.length].join('|') : '';
+  const firmaPrevia = useRef(firmaGuardada);
+  useEffect(() => {
+    if (!guardada || firmaPrevia.current === firmaGuardada) return;
+    firmaPrevia.current = firmaGuardada;
+    setForm((prev) => ({
+      ...prev,
+      estado: guardada.estado,
+      fechaDevolucion: guardada.fechaDevolucion ?? '',
+      motivoDevolucion: guardada.motivoDevolucion,
+      fechaRecepcionCorregida: guardada.fechaRecepcionCorregida ?? '',
+    }));
+  }, [firmaGuardada]);
+
   const requeridos = camposRequeridos(form);
   const faltan = camposFaltantes(form);
-  const muestraDevolucion = conDevolucion || tuvoDevolucion(form);
-  // Los campos de devolución son los de la última guardada o, si se está
-  // registrando otra, los de la nueva. Las anteriores no se tocan.
-  const esNueva = form.nuevaDevolucion === '1';
-  const anteriores = esNueva ? devoluciones : devoluciones.slice(0, -1);
-  const numeroDevolucion = esNueva ? devoluciones.length + 1 : Math.max(devoluciones.length, 1);
-  const pasos = numerarPasos(PASOS.filter((paso) => !paso.opcional || muestraDevolucion), numeroDevolucion);
-  const estadoDeDevolucion = form.estado === 'Devuelta con observaciones' || form.estado === 'Corregida / recibida de nuevo';
+  const conDevolucion = tuvoDevolucion(form);
+  const pasos = numerarPasos(PASOS.filter((paso) => !paso.opcional || conDevolucion), guardada?.devoluciones.length ?? 0);
   const req = (campo: CampoCuenta) => requeridos.includes(campo);
   const label = (campo: CampoCuenta) => `${CAMPO_CUENTA_LABEL[campo]}${req(campo) ? ' *' : ''}`;
-
-  const quitarDevolucion = () => {
-    onTouched();
-    setConDevolucion(false);
-    setForm((prev) => ({ ...prev, fechaDevolucion: '', motivoDevolucion: '', fechaRecepcionCorregida: '' }));
-  };
+  const mes = form.periodo ? fmtPeriodo(form.periodo) : numero === null ? 'la cuenta nueva' : `la cuenta No. ${numero}`;
+  // "Devuelta" y "Corregida" los pone la sección Devoluciones; aquí solo se
+  // muestran si la cuenta ya está en uno de ellos.
+  const estados = ESTADOS_CUENTA.filter((estado) => !ESTADOS_DE_DEVOLUCION.includes(estado) || estado === guardada?.estado);
 
   // Tocar un paso pendiente lleva la cuenta hasta él; uno ya dado, a su fecha.
   const irAPaso = (paso: Paso, avanza: boolean) => {
@@ -270,61 +244,39 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaI
       onTouched();
       setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, paso.estado) as Partial<CuentaForm>) }));
     }
-    if (paso.fecha) formRef.current?.querySelector<HTMLInputElement>(`[name="${paso.fecha}"]`)?.focus();
+    if (paso.fecha) articuloRef.current?.querySelector<HTMLInputElement>(`[name="${paso.fecha}"]`)?.focus();
+  };
+
+  // Los datos de devolución no viajan: el servidor conserva los guardados.
+  const guardar = () => {
+    const datos = { ...form } as Partial<CuentaForm>;
+    for (const campo of CAMPOS_DEVOLUCION) delete datos[campo];
+    onSave(datos as CuentaForm);
   };
 
   return (
-    <article className={`${RECUADRO} text-xs`}>
-      <form ref={formRef} onChange={onTouched} onSubmit={(e) => { e.preventDefault(); onSave(form); }} aria-label="Editar cuenta de cobro">
-        <DatosCuenta contratista={contratista} datos={form} titulo={numero === null ? 'Cuenta nueva' : `Cuenta No. ${numero}${form.periodo ? ` · ${fmtPeriodo(form.periodo)}` : ''}${esNueva ? ` · nueva devolución No. ${numeroDevolucion}` : ''}`} />
-        <div className="my-4">
-          <LineaPasos datos={form} faltan={faltan} pasos={pasos} mes={form.periodo ? fmtPeriodo(form.periodo) : 'la cuenta nueva'} onPaso={isSaving ? undefined : irAPaso} />
-        </div>
-        <fieldset disabled={isSaving} className="space-y-4 border-t border-blue-100 pt-4">
+    <article ref={articuloRef} className={`${RECUADRO} text-xs`} aria-label={`Cuenta de ${mes}`}>
+      <DatosCuenta contratista={contratista} datos={form} titulo={numero === null ? 'Cuenta nueva' : `Cuenta No. ${numero}${form.periodo ? ` · ${fmtPeriodo(form.periodo)}` : ''}`} />
+      <div className="my-4">
+        <LineaPasos datos={form} faltan={faltan} pasos={pasos} mes={mes} onPaso={isSaving ? undefined : irAPaso} />
+      </div>
+      {/* Cada sección guarda por su cuenta: van fuera del formulario. */}
+      {guardada && <DevolucionesCuenta cuenta={guardada} mes={mes} canEdit={!isSaving} canDelete={canDelete && !isSaving} onChanged={onChanged ?? (async () => {})} />}
+      <form ref={formRef} onChange={onTouched} onSubmit={(e) => { e.preventDefault(); guardar(); }} aria-label="Editar cuenta de cobro" className={guardada ? 'mt-4 border-t border-blue-100 pt-3' : ''}>
+        {guardada && <h5 className="mb-3 text-[13px] font-semibold text-[#1a7fe0]">Datos de la cuenta</h5>}
+        <fieldset disabled={isSaving} className={`space-y-4 ${guardada ? '' : 'border-t border-blue-100 pt-4'}`}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
             <Field label="Mes de la cuenta *"><input type="month" required value={form.periodo} onChange={(e) => set('periodo')(e.target.value)} className={INPUT} /></Field>
             <Field label="Estado de la cuenta *">
-              <ListaDesplegable label="Estado de la cuenta *" value={form.estado} opciones={aOpciones(ESTADOS_CUENTA)} className={INPUT}
-                onChange={(estado) => {
-                  onTouched();
-                  setForm((prev) => (
-                    // Devolver de nuevo una cuenta que ya volvió corregida abre otra devolución.
-                    estado === 'Devuelta con observaciones' && prev.estado !== estado && prev.nuevaDevolucion !== '1' && devolucionCerrada({ devoluciones }) && tuvoDevolucion(prev)
-                      ? { ...prev, ...(borradorNuevaDevolucion() as Partial<CuentaForm>) }
-                      : { ...prev, ...(cambioDeEstado(prev, estado) as Partial<CuentaForm>) }
-                  ));
-                }} />
+              <ListaDesplegable label="Estado de la cuenta *" value={form.estado} opciones={aOpciones(estados)} className={INPUT}
+                onChange={(estado) => { onTouched(); setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, estado) as Partial<CuentaForm>) })); }} />
             </Field>
-            {pasos.map((paso) => paso.fecha && (
+            {pasos.map((paso) => paso.fecha && !(CAMPOS_DEVOLUCION as readonly string[]).includes(paso.fecha) && (
               <Field key={paso.fecha} label={label(paso.fecha)}>
                 <DateInput name={paso.fecha} value={form[paso.fecha]} onChange={set(paso.fecha)} required={req(paso.fecha)} autoFocus={foco === paso.fecha} />
               </Field>
             ))}
           </div>
-          {muestraDevolucion && (anteriores.length > 0 || esNueva) && (
-            <p className="rounded-md bg-rose-50 px-3 py-1.5 font-semibold text-rose-700" role="note">
-              {esNueva ? `Nueva devolución No. ${numeroDevolucion}.` : `Las fechas y el motivo de devolución son los de la devolución No. ${numeroDevolucion}.`}{anteriores.length > 0 ? ' Las anteriores quedan guardadas abajo.' : ''}
-            </p>
-          )}
-          {muestraDevolucion && (
-            <Field label={label('motivoDevolucion')}>
-              <textarea rows={2} value={form.motivoDevolucion} required={req('motivoDevolucion')} autoFocus={foco === 'motivoDevolucion'} onChange={(e) => set('motivoDevolucion')(e.target.value)} className={INPUT} />
-            </Field>
-          )}
-
-          {muestraDevolucion ? (
-            !estadoDeDevolucion && <button type="button" onClick={quitarDevolucion} className="text-[11px] font-semibold text-slate-500 hover:text-rose-700 hover:underline"><span className="text-[11px]">{devoluciones.length > 1 ? `Quitar la devolución No. ${numeroDevolucion}` : 'Quitar devolución y corrección'}</span></button>
-          ) : (
-            <button type="button" onClick={() => setConDevolucion(true)} className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"><Plus className="h-3 w-3" /> <span className="text-[11px]">Agregar devolución y corrección</span></button>
-          )}
-
-          {anteriores.length > 0 && <ListaDevoluciones devoluciones={anteriores} titulo={`Devoluciones anteriores (${anteriores.length})`} />}
-          {/* En una cuenta ya creada las observaciones se agregan una a una (abajo). */}
-          {!cuentaId && (
-            <Field label="Observación">
-              <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
-            </Field>
-          )}
         </fieldset>
         {faltan.length > 0 && (
           <p className="mt-3 flex items-start gap-1.5 text-amber-800" role="status">
@@ -336,11 +288,11 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaI
           <button type="submit" disabled={isSaving} className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">Guardar cuenta</button>
         </div>
       </form>
-      {/* Fuera del formulario: tiene el suyo y no cuenta como cambio sin guardar. */}
-      {cuentaId && <DocumentosCuenta cuentaId={cuentaId} mes={form.periodo ? fmtPeriodo(form.periodo) : `la cuenta No. ${numero}`} canEdit={!isSaving} />}
-      {cuentaId && (
-        <BitacoraCuenta cuentaId={cuentaId} mes={form.periodo ? fmtPeriodo(form.periodo) : `la cuenta No. ${numero}`} canEdit={!isSaving} canDelete={canDelete && !isSaving}
-          version={`${numero}`} onObservacion={() => onObservacion?.()} />
+      {guardada && (
+        <>
+          <DocumentosCuenta cuentaId={guardada.id} mes={mes} canEdit={!isSaving} />
+          <BitacoraCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} />
+        </>
       )}
     </article>
   );

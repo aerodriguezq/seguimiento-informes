@@ -19,7 +19,7 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
-  'contratacionObservacion', 'contratacionHistorial',
+  'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -240,6 +240,7 @@ export async function handleContratacion(
         const projectId = parseId(data.projectId, 'El proyecto');
         await assertProject(projectId);
         const c = parseContratista(data);
+        await assertContratoLibre(sql, projectId, c.numeroContrato, null);
         const [row] = (await sql`
           INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, honorarios_mensuales,
             fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio, observaciones)
@@ -258,6 +259,7 @@ export async function handleContratacion(
         // Cambios parciales: lo que no viene en data conserva su valor.
         const [current] = await fetchContratistas(sql, projectId, id);
         const c = parseContratista({ ...current, ...data });
+        await assertContratoLibre(sql, projectId, c.numeroContrato, id);
         await sql`
           UPDATE contratistas SET nombres = ${c.nombres}, apellidos = ${c.apellidos}, cedula = ${c.cedula}, celular = ${c.celular},
             celular2 = ${c.celular2}, cargo = ${c.cargo}, municipio = ${c.municipio}, honorarios_mensuales = ${c.honorarios}::numeric,
@@ -409,6 +411,13 @@ export async function handleContratacion(
         `;
         return ok(hoja);
       }
+    }
+
+    // Devoluciones de una cuenta, una por una (ver devolucionesDeCuenta).
+    if (kind === 'contratacionDevolucion') {
+      const cuentaId = parseId(request.method === 'DELETE' ? request.query.cuentaId : data.cuentaId, 'La cuenta');
+      await assertProject(await projectOfCuenta(sql, cuentaId));
+      return ok(await devolucionesDeCuenta(sql, request.method, cuentaId, request.method === 'DELETE' ? request.query : data, autor), request.method === 'POST' ? 201 : 200);
     }
 
     // Observaciones (varias por cuenta) e historial de cambios.
@@ -621,7 +630,9 @@ function planificar(rows: any[], contratistas: any[], cuentas: any[], periodo: s
     distintos: [] as { nombre: string; campos: string[] }[], // se conservan como están en la app
     omitidas: [] as string[],
   };
-  const gente = contratistas.map((c) => ({ actual: c as any, cedula: normalizeCedula(c.cedula), name: normalizeName(c.nombres, c.apellidos) }));
+  const gente = contratistas.map((c) => ({
+    actual: c as any, contrato: claveContrato(c.numeroContrato), cedula: normalizeCedula(c.cedula), name: normalizeName(c.nombres, c.apellidos),
+  }));
   const usadas = new Set<any>();
   let nextNumero = contratistas.reduce((max, c) => Math.max(max, Number(c.numero)), 0) + 1;
 
@@ -639,9 +650,13 @@ function planificar(rows: any[], contratistas: any[], cuentas: any[], periodo: s
     const nombre = `${persona.nombres} ${persona.apellidos}`.trim();
     const name = normalizeName(persona.nombres, persona.apellidos);
 
-    // Misma cédula; o mismo nombre, si a alguno de los dos le falta la cédula.
+    // El No. de contrato identifica a la persona. Sin él: misma cédula; o
+    // mismo nombre, si a alguno de los dos le falta la cédula.
+    const contrato = claveContrato(persona.numeroContrato);
+    const porContrato = contrato ? gente.filter((g) => g.contrato === contrato) : [];
     const porCedula = persona.cedula ? gente.filter((g) => g.cedula === persona.cedula) : [];
-    const matches = porCedula.length > 0 ? porCedula : gente.filter((g) => g.name === name && (!g.cedula || !persona.cedula));
+    const matches = porContrato.length > 0 ? porContrato
+      : porCedula.length > 0 ? porCedula : gente.filter((g) => g.name === name && (!g.cedula || !persona.cedula));
     if (matches.length > 1) {
       plan.omitidas.push(`Fila ${fila}, ${nombre}: hay varias personas con ese nombre. Completa la cédula para distinguirlas.`);
       return;
@@ -653,7 +668,7 @@ function planificar(rows: any[], contratistas: any[], cuentas: any[], periodo: s
     }
 
     if (!match) {
-      const nueva = { actual: null, cedula: persona.cedula, name };
+      const nueva = { actual: null, contrato, cedula: persona.cedula, name };
       gente.push(nueva);
       usadas.add(nueva);
       plan.nuevas.push(nombre);
@@ -993,8 +1008,11 @@ async function fetchBitacora(sql: SqlClient, cuentaId: number) {
 
 const fetchDevoluciones = (sql: SqlClient, projectId: number) => sql`
   SELECT d.cuenta_id::text AS "cuentaId", d.numero, TO_CHAR(d.fecha_devolucion, 'YYYY-MM-DD') AS "fechaDevolucion", d.motivo,
-    TO_CHAR(d.fecha_recepcion_corregida, 'YYYY-MM-DD') AS "fechaRecepcionCorregida"
+    TO_CHAR(d.fecha_recepcion_corregida, 'YYYY-MM-DD') AS "fechaRecepcionCorregida",
+    COALESCE(NULLIF(u.nombre, ''), d.creada_por, '') AS "registradaPor",
+    TO_CHAR(d.creada_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD') AS "registradaEn"
   FROM cuenta_cobro_devoluciones d
+  LEFT JOIN usuarios_autorizados u ON u.email = d.creada_por
   JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
   JOIN contratistas c ON c.contratista_id = cc.contratista_id
   WHERE c.proyecto_id = ${projectId}
@@ -1029,4 +1047,120 @@ async function asegurarDevoluciones(sql: SqlClient, projectId: number, autor: st
       AND (cc.fecha_devolucion IS NOT NULL OR cc.motivo_devolucion <> '' OR cc.fecha_recepcion_corregida IS NOT NULL)
       AND NOT EXISTS (SELECT 1 FROM cuenta_cobro_devoluciones x WHERE x.cuenta_id = cc.cuenta_id)
   `;
+}
+
+// ---------------------------------------------------------------------------
+// El No. de contrato identifica a cada persona: no se repite en el proyecto.
+// Se compara sin mayúsculas ni espacios ("CPS 012-2026" = "cps012-2026").
+
+function claveContrato(value: unknown): string {
+  return String(value ?? '').toUpperCase().replace(/\s+/g, '');
+}
+
+async function assertContratoLibre(sql: SqlClient, projectId: number, numeroContrato: string, exceptoId: number | null) {
+  const clave = claveContrato(numeroContrato);
+  if (!clave) return;
+  const [otro] = (await sql`
+    SELECT nombres, apellidos FROM contratistas
+    WHERE proyecto_id = ${projectId} AND contratista_id <> COALESCE(${exceptoId}::bigint, 0)
+      AND UPPER(REGEXP_REPLACE(numero_contrato, '[[:space:]]', '', 'g')) = ${clave}
+    LIMIT 1
+  `) as any[];
+  if (otro) throw new HttpError(409, `El contrato ${numeroContrato} ya está asignado a ${`${otro.nombres} ${otro.apellidos}`.trim()} en este proyecto.`);
+}
+
+// ---------------------------------------------------------------------------
+// Devoluciones, una por una:
+//   POST   {cuentaId, fechaDevolucion, motivo}  → nueva devolución
+//   PATCH  {cuentaId, numero, fechaDevolucion?, motivo?, fechaRecepcionCorregida?}
+//          → solo la última; las anteriores ya no se modifican
+//   DELETE ?cuentaId&numero                     → solo la última (administradores)
+// El estado de la cuenta sigue a la devolución: abierta = "Devuelta con
+// observaciones", recibida corregida = "Corregida / recibida de nuevo".
+
+const ANTES_DE_APROBAR = ['Pendiente por radicar', 'Recibida', 'En revisión', 'Devuelta con observaciones', 'Corregida / recibida de nuevo'];
+
+function estadoTrasDevolucion(estado: string, ultima: { corregida: string | null } | null): string {
+  if (!ANTES_DE_APROBAR.includes(estado)) return estado;
+  if (!ultima) return ['Devuelta con observaciones', 'Corregida / recibida de nuevo'].includes(estado) ? 'En revisión' : estado;
+  if (!ultima.corregida) return 'Devuelta con observaciones';
+  return estado === 'Devuelta con observaciones' ? 'Corregida / recibida de nuevo' : estado;
+}
+
+const fmtIso = (iso: string) => iso.split('-').reverse().join('/');
+
+async function devolucionesDeCuenta(sql: SqlClient, method: string | undefined, cuentaId: number, data: any, autor: string | null) {
+  const [cuenta] = (await sql`
+    SELECT cc.estado, TO_CHAR(cc.fecha_recepcion, 'YYYY-MM-DD') AS recepcion, c.proyecto_id AS "projectId"
+    FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id WHERE cc.cuenta_id = ${cuentaId}
+  `) as any[];
+  const projectId = Number(cuenta.projectId);
+  const lista = (await sql`
+    SELECT numero, TO_CHAR(fecha_devolucion, 'YYYY-MM-DD') AS fecha, motivo, TO_CHAR(fecha_recepcion_corregida, 'YYYY-MM-DD') AS corregida
+    FROM cuenta_cobro_devoluciones WHERE cuenta_id = ${cuentaId} ORDER BY numero
+  `) as any[];
+  const ultima = lista.at(-1) ?? null;
+  const [antes] = await fetchCuentas(sql, projectId, cuentaId);
+  let detalle = '';
+  let accion = 'editada';
+
+  if (method === 'POST') {
+    const fecha = parseDate(data.fechaDevolucion, 'Fecha de devolución');
+    const motivo = text(data.motivo);
+    if (!fecha) throw new HttpError(400, 'La fecha de devolución es obligatoria.');
+    if (!motivo) throw new HttpError(400, 'Escribe el motivo de la devolución.');
+    if (!ANTES_DE_APROBAR.includes(cuenta.estado)) throw new HttpError(400, `La cuenta ya está "${cuenta.estado}": no se puede devolver.`);
+    if (!cuenta.recepcion) throw new HttpError(400, 'Primero registra la fecha de recepción de la cuenta.');
+    if (fecha < cuenta.recepcion) throw new HttpError(400, `La devolución no puede ser anterior a la recepción de la cuenta (${fmtIso(cuenta.recepcion)}).`);
+    if (ultima && !ultima.corregida) {
+      throw new HttpError(400, `La devolución No. ${ultima.numero} aún no vuelve corregida. Registra su recepción corregida antes de una nueva devolución.`);
+    }
+    if (ultima && fecha < ultima.corregida) {
+      throw new HttpError(400, `La devolución no puede ser anterior a la recepción corregida de la No. ${ultima.numero} (${fmtIso(ultima.corregida)}).`);
+    }
+    const numero = (ultima?.numero ?? 0) + 1;
+    await sql`
+      INSERT INTO cuenta_cobro_devoluciones (cuenta_id, numero, fecha_devolucion, motivo, creada_por)
+      VALUES (${cuentaId}, ${numero}, ${fecha}::date, ${motivo}, ${autor})
+    `;
+    accion = 'devolucion';
+    detalle = `Devolución No. ${numero}: ${motivo}`;
+  } else if (method === 'PATCH') {
+    const numero = Number(data.numero);
+    if (!ultima || numero !== ultima.numero) throw new HttpError(400, 'Solo se puede modificar la última devolución; las anteriores quedan como se registraron.');
+    const fecha = 'fechaDevolucion' in data ? parseDate(data.fechaDevolucion, 'Fecha de devolución') : ultima.fecha;
+    const motivo = 'motivo' in data ? text(data.motivo) : ultima.motivo;
+    const corregida = 'fechaRecepcionCorregida' in data ? parseDate(data.fechaRecepcionCorregida, 'Recepción corregida') : ultima.corregida;
+    if (!fecha) throw new HttpError(400, 'La fecha de devolución es obligatoria.');
+    if (!motivo) throw new HttpError(400, 'Escribe el motivo de la devolución.');
+    if (corregida && corregida < fecha) throw new HttpError(400, `La recepción corregida no puede ser anterior a la devolución (${fmtIso(fecha)}).`);
+    const previa = lista.at(-2);
+    if (previa?.corregida && fecha < previa.corregida) {
+      throw new HttpError(400, `La devolución no puede ser anterior a la recepción corregida de la No. ${previa.numero} (${fmtIso(previa.corregida)}).`);
+    }
+    await sql`
+      UPDATE cuenta_cobro_devoluciones SET fecha_devolucion = ${fecha}::date, motivo = ${motivo}, fecha_recepcion_corregida = ${corregida}::date
+      WHERE cuenta_id = ${cuentaId} AND numero = ${numero}
+    `;
+    detalle = corregida && !ultima.corregida ? `Recepción corregida de la devolución No. ${numero}` : `Devolución No. ${numero}`;
+  } else if (method === 'DELETE') {
+    const numero = Number(data.numero);
+    if (!ultima || numero !== ultima.numero) throw new HttpError(400, 'Solo se puede eliminar la última devolución.');
+    await sql`DELETE FROM cuenta_cobro_devoluciones WHERE cuenta_id = ${cuentaId} AND numero = ${numero}`;
+    accion = 'devolucion_eliminada';
+    detalle = `Devolución No. ${numero}: ${ultima.motivo}`;
+  } else {
+    throw new HttpError(405, 'Operación no soportada.');
+  }
+
+  const [nuevaUltima] = (await sql`
+    SELECT TO_CHAR(fecha_recepcion_corregida, 'YYYY-MM-DD') AS corregida FROM cuenta_cobro_devoluciones
+    WHERE cuenta_id = ${cuentaId} ORDER BY numero DESC LIMIT 1
+  `) as any[];
+  const estado = estadoTrasDevolucion(cuenta.estado, nuevaUltima ?? null);
+  await sql`UPDATE cuentas_cobro SET estado = ${estado}, updated_at = NOW() WHERE cuenta_id = ${cuentaId}`;
+  await sincronizarDevolucion(sql, cuentaId);
+  const [despues] = await fetchCuentas(sql, projectId, cuentaId);
+  await registrar(sql, autor, [{ cuentaId, accion, detalle, cambios: cambiosDeCuenta(antes, despues) }]);
+  return { id: String(cuentaId), estado };
 }

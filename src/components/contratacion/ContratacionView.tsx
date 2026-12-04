@@ -7,7 +7,7 @@ import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import {
   Contratista, CuentaCobro, RegresoGoogle, DOCUMENTOS_OPCIONES, DOCUMENTOS_STYLE, ESTADOS_CUENTA, ESTADO_STYLE,
-  borradorNuevaDevolucion, cambioDeEstado, camposFaltantes, contratacionRequest, cuentaVisible, devolucionCerrada, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
+  ESTADOS_DE_DEVOLUCION, cambioDeEstado, camposFaltantes, contratacionRequest, cuentaVisible, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
 } from './contratacionShared';
 import { exportarExcel } from './contratacionExcel';
 import { ContratistaDrawer, CuentaDraft } from './ContratistaDrawer';
@@ -173,11 +173,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   };
 
   const handleEstado = (c: Contratista, cuenta: CuentaCobro, next: string) => {
-    // Devolverla otra vez abre una devolución nueva, con su propio motivo.
-    if (next === 'Devuelta con observaciones' && cuenta.estado !== next && devolucionCerrada(cuenta)) {
-      setDrawer({ id: c.id, cuenta: { id: cuenta.id, form: borradorNuevaDevolucion() as CuentaDraft['form'], foco: 'motivoDevolucion' } });
-      return;
-    }
     const change = cambioDeEstado(cuenta, next);
     // Si al nuevo estado le faltan campos obligatorios, se abre la línea de
     // tiempo para completarlos antes de guardar.
@@ -428,7 +423,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-500" aria-hidden="true"><User className="h-4 w-4 fill-current" /></span>
                           <div className="min-w-0">
                             <button type="button" onClick={() => openRow(c)} className="text-left text-[11.5px]! font-bold! leading-tight! text-[#0b1a3a] hover:text-blue-700 hover:underline">{fullName(c)}</button>
-                            <p className="text-[11px] text-slate-500">No. {c.numero} - {c.cedula ? `C.C. ${c.cedula}` : 'Sin cédula'}</p>
+                            <p className="text-[11px] text-slate-500">{c.numeroContrato ? `Contrato ${c.numeroContrato}` : 'Sin No. de contrato'} · {c.cedula ? `C.C. ${c.cedula}` : 'Sin cédula'}</p>
                           </div>
                         </div>
                       </td>
@@ -464,7 +459,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                         <>
                           <td className={`${TD} whitespace-nowrap`}>No. {cuenta.numero}<p className="text-[11px] text-slate-500">{fmtPeriodo(cuenta.periodo)}</p></td>
                           <td className={TD}>
-                            <PillSelect label={`Estado de la cuenta de ${fullName(c)}`} value={cuenta.estado} options={ESTADOS_CUENTA} style={ESTADO_STYLE} disabled={!editable || savingId !== null} onChange={(next) => handleEstado(c, cuenta, next)} />
+                            <PillSelect label={`Estado de la cuenta de ${fullName(c)}`} value={cuenta.estado} options={ESTADOS_CUENTA.filter((e) => !ESTADOS_DE_DEVOLUCION.includes(e) || e === cuenta.estado)} style={ESTADO_STYLE} disabled={!editable || savingId !== null} onChange={(next) => handleEstado(c, cuenta, next)} />
                             <Faltantes cuenta={cuenta} onOpen={() => openRow(c)} />
                           </td>
                           <td className={TD}>{fmtDate(cuenta.fechaRecepcion)}</td>

@@ -29,6 +29,8 @@ export interface Devolucion {
   fechaDevolucion: string | null;
   motivo: string;
   fechaRecepcionCorregida: string | null;
+  registradaPor: string;
+  registradaEn: string | null;
 }
 
 export interface Contratista {
@@ -91,13 +93,8 @@ export function cambioDeEstado(cuenta: { [K in FechaCuenta]: string | null }, es
   return campo && !cuenta[campo] ? { estado, [campo]: todayIso() } : { estado };
 }
 
-// Ya volvió corregida la última devolución: otra devolución abre una nueva.
-export const devolucionCerrada = (cuenta: { devoluciones?: Devolucion[] }) => Boolean(cuenta.devoluciones?.at(-1)?.fechaRecepcionCorregida);
-
-// Borrador de una devolución nueva (la anterior queda guardada tal cual).
-export function borradorNuevaDevolucion(): Record<string, string> {
-  return { estado: 'Devuelta con observaciones', fechaDevolucion: todayIso(), motivoDevolucion: '', fechaRecepcionCorregida: '', nuevaDevolucion: '1' };
-}
+// Los pone la sección Devoluciones, no el selector de estado.
+export const ESTADOS_DE_DEVOLUCION: string[] = ['Devuelta con observaciones', 'Corregida / recibida de nuevo'];
 
 export function fmtDate(iso: string | null): string {
   if (!iso) return '—';

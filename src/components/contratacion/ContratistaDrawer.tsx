@@ -142,7 +142,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           <div className="min-w-0">
             <h3 className="truncate text-sm font-bold text-slate-900">{contratista ? fullName(contratista) : 'Nuevo contratista'}</h3>
             <p className="truncate text-[11px] text-slate-500">
-              {contratista ? `No. ${contratista.numero} · ${contratista.cargo || 'Sin cargo'} · ${contratista.municipio || 'Sin municipio'}` : 'Sus cuentas de cobro se llevan aparte, en Cuentas de cobro.'}
+              {contratista ? `${contratista.numeroContrato ? `Contrato ${contratista.numeroContrato}` : 'Sin No. de contrato'} · ${contratista.cargo || 'Sin cargo'} · ${contratista.municipio || 'Sin municipio'}` : 'Sus cuentas de cobro se llevan aparte, en Cuentas de cobro.'}
             </p>
           </div>
           <button type="button" onClick={handleClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
@@ -165,6 +165,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           {!verCuentas && <form id="contratista-form" onSubmit={handleSave} noValidate>
             <fieldset disabled={!canEdit || isSaving}>
               <Section title="Datos del contratista" hidden={tab !== 'datos'}>
+                <Field label="No. de contrato (identificación)" wide><input value={form.numeroContrato} onChange={(e) => set('numeroContrato')(e.target.value)} placeholder="No se repite en el proyecto" className={INPUT} /></Field>
                 <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Apellidos"><input value={form.apellidos} onChange={(e) => set('apellidos')(e.target.value)} className={INPUT} /></Field>
                 <Field label="No. de cédula"><input inputMode="numeric" value={form.cedula} onChange={(e) => set('cedula')(e.target.value)} className={INPUT} /></Field>
@@ -188,7 +189,6 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 </Field>
                 <Field label="Solicitud a jurídica"><DateInput value={form.fechaSolicitudJuridica} onChange={set('fechaSolicitudJuridica')} /></Field>
                 <Field label="Recepción de contrato enviado por jurídica"><DateInput value={form.fechaRecepcionContrato} onChange={set('fechaRecepcionContrato')} /></Field>
-                <Field label="No. de contrato"><input value={form.numeroContrato} onChange={(e) => set('numeroContrato')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Fecha de inicio"><DateInput value={form.fechaInicio} onChange={set('fechaInicio')} /></Field>
                 <Field label="Observaciones contratación" wide>
                   <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
@@ -222,10 +222,9 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                   <CuentaEditor
                     key={cuenta.id}
                     contratista={contratista}
-                    cuentaId={cuenta.id}
-                    devoluciones={cuenta.devoluciones}
+                    guardada={cuenta}
                     canDelete={canDelete}
-                    onObservacion={() => void onChanged()}
+                    onChanged={onChanged}
                     numero={cuenta.numero}
                     initial={{ ...pickForm(EMPTY_CUENTA, cuenta), ...editing.form }}
                     foco={editing.foco ?? ''}
@@ -244,7 +243,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     defaultOpen={i === 0}
                     onEdit={(next, foco) => { setNotice(''); setEditing({ id: cuenta.id, form: next, foco }); }}
                     onDelete={() => void handleDeleteCuenta(cuenta)}
-                    onObservacion={() => void onChanged()}
+                    onChanged={onChanged}
                   />
                 )
               ))}
