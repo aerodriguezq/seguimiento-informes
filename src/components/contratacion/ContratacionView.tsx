@@ -408,7 +408,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                   ) : (
                     <>
                       <th className={TH}>Cuenta</th><th className={TH}>Estado</th><th className={TH}>Recepción</th><th className={TH}>Devolución</th><th className={TH}>Motivo devolución</th>
-                      <th className={TH}>Corregida</th><th className={TH}>Aprobación</th><th className={TH}>Envío a pago</th><th className={TH}>Observaciones</th>
+                      <th className={TH}>Corregida</th><th className={TH}>Aprobación</th><th className={TH}>Envío a pago</th><th className={TH}>Devoluciones</th>
                     </>
                   )}
                 </tr>
@@ -468,7 +468,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           <td className={TD}>{fmtDate(cuenta.fechaRecepcionCorregida)}</td>
                           <td className={TD}>{fmtDate(cuenta.fechaAprobacion)}</td>
                           <td className={TD}>{fmtDate(cuenta.fechaEnvioPago)}</td>
-                          <td className={TD}><Clamp text={cuenta.observaciones} /></td>
+                          <td className={TD}><ResumenDevoluciones devoluciones={cuenta.devoluciones} /></td>
                         </>
                       ) : (
                         <td className={`${TD} text-slate-400`} colSpan={9}>
@@ -582,6 +582,24 @@ const Faltantes: React.FC<{ cuenta: CuentaCobro; onOpen: () => void }> = ({ cuen
   const total = camposFaltantes(cuenta).length;
   if (total === 0) return null;
   return <button type="button" onClick={onOpen} className="mt-1 block text-amber-700 hover:underline"><span className="text-[11px] font-semibold">{total === 1 ? 'Falta 1 dato' : `Faltan ${total} datos`}</span></button>;
+};
+
+// Cuántas veces se devolvió la cuenta y si la última ya volvió corregida.
+// Al pasar el cursor se ven todas, con su fecha y motivo.
+const ResumenDevoluciones: React.FC<{ devoluciones: CuentaCobro['devoluciones'] }> = ({ devoluciones }) => {
+  if (!devoluciones?.length) return <span className="text-slate-400">Sin devoluciones</span>;
+  const ultima = devoluciones[devoluciones.length - 1];
+  const detalle = devoluciones
+    .map((d) => `No. ${d.numero} · ${fmtDate(d.fechaDevolucion)}${d.fechaRecepcionCorregida ? ` → corregida ${fmtDate(d.fechaRecepcionCorregida)}` : ' (pendiente)'}${d.motivo ? `: ${d.motivo}` : ''}`)
+    .join('\n');
+  return (
+    <div className="min-w-40" title={detalle}>
+      <p className="font-semibold text-rose-700">{devoluciones.length} {devoluciones.length === 1 ? 'devolución' : 'devoluciones'}</p>
+      {ultima.fechaRecepcionCorregida
+        ? <p className="text-[11px] text-emerald-700">{devoluciones.length === 1 ? 'Recibida corregida' : 'Todas recibidas corregidas'}</p>
+        : <p className="text-[11px] font-semibold text-amber-700">No. {ultima.numero} pendiente de corrección</p>}
+    </div>
+  );
 };
 
 const Clamp: React.FC<{ text: string }> = ({ text }) =>
