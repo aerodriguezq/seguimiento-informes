@@ -19,6 +19,7 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
+  'contratacionObservacion', 'contratacionHistorial',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -178,9 +179,11 @@ export async function handleContratacion(
     if (level === 'none') throw new HttpError(403, 'No tienes acceso a Contratación.');
     const isWrite = request.method !== 'GET';
     if (isWrite && level !== 'edit') throw new HttpError(403, 'No tienes permiso de edición en Contratación.');
-    if (request.method === 'DELETE' && !(await getSessionUser(request, sql))?.isAdmin) {
+    const user = isWrite ? await getSessionUser(request, sql) : null;
+    if (request.method === 'DELETE' && !user?.isAdmin) {
       throw new HttpError(403, 'Solo un administrador puede eliminar.');
     }
+    const autor = user?.email ?? null; // queda en el historial de la cuenta
 
     const accessibleIds = await getAccessibleProjectIds(request, sql);
     const assertAccess = (projectId: number) => {
@@ -283,6 +286,10 @@ export async function handleContratacion(
           FROM cuentas_cobro WHERE contratista_id = ${contratistaId}::bigint
           RETURNING cuenta_id AS id
         `) as any[];
+        const cuentaId = Number(row.id);
+        if (c.observaciones) await sql`INSERT INTO cuenta_cobro_observaciones (cuenta_id, texto, autor_email) VALUES (${cuentaId}, ${c.observaciones}, ${autor})`;
+        const [nueva] = await fetchCuentas(sql, await projectOfContratista(sql, contratistaId), cuentaId);
+        await registrar(sql, autor, [{ cuentaId, accion: 'creada', cambios: cambiosDeCuenta(null, nueva) }]);
         return ok({ id: String(row.id) }, 201);
       }
       if (request.method === 'PATCH') {
@@ -290,7 +297,8 @@ export async function handleContratacion(
         const projectId = await projectOfCuenta(sql, id);
         await assertProject(projectId);
         const [current] = await fetchCuentas(sql, projectId, id);
-        const merged = { ...current, ...data };
+        // Las observaciones van por contratacionObservacion: aquí no se tocan.
+        const merged = { ...current, ...data, observaciones: current.observaciones };
         const periodo = parsePeriodo(merged.periodo);
         const c = parseCuentaCompleta(merged);
         await sql`
@@ -300,6 +308,9 @@ export async function handleContratacion(
             fecha_envio_pago = ${c.fechaEnvioPago}::date, observaciones = ${c.observaciones}, updated_at = NOW()
           WHERE cuenta_id = ${id}
         `;
+        const [despues] = await fetchCuentas(sql, projectId, id);
+        const cambios = cambiosDeCuenta(current, despues);
+        if (cambios.length > 0) await registrar(sql, autor, [{ cuentaId: id, accion: 'editada', cambios }]);
         return ok({ id: String(id) });
       }
       if (request.method === 'DELETE') {
@@ -326,6 +337,7 @@ export async function handleContratacion(
         ON CONFLICT (contratista_id, periodo) DO NOTHING
         RETURNING cuenta_id AS id
       `) as any[];
+      await registrar(sql, autor, rows.map((row) => ({ cuentaId: row.id, accion: 'creada', detalle: 'Al abrir las cuentas del mes' })));
       return ok({ created: rows.length }, 201);
     }
 
@@ -349,11 +361,39 @@ export async function handleContratacion(
       }
     }
 
+    // Observaciones (varias por cuenta) e historial de cambios.
+    if (kind === 'contratacionObservacion' || kind === 'contratacionHistorial') {
+      if (kind === 'contratacionObservacion' && request.method === 'DELETE') {
+        const id = parseId(request.query.id, 'La observación');
+        const [obs] = (await sql`SELECT cuenta_id, texto FROM cuenta_cobro_observaciones WHERE observacion_id = ${id}`) as any[];
+        if (!obs) throw new HttpError(404, 'Esa observación ya no existe.');
+        const cuentaId = Number(obs.cuenta_id);
+        await assertProject(await projectOfCuenta(sql, cuentaId));
+        await sql`DELETE FROM cuenta_cobro_observaciones WHERE observacion_id = ${id}`;
+        await sincronizarObservaciones(sql, cuentaId);
+        await registrar(sql, autor, [{ cuentaId, accion: 'observacion_eliminada', detalle: obs.texto }]);
+        return ok(await fetchBitacora(sql, cuentaId));
+      }
+      const cuentaId = parseId(request.method === 'GET' ? request.query.cuentaId : data.cuentaId, 'La cuenta');
+      await assertProject(await projectOfCuenta(sql, cuentaId));
+      if (kind === 'contratacionObservacion' && request.method === 'POST') {
+        const texto = text(data.texto);
+        if (!texto) throw new HttpError(400, 'Escribe la observación.');
+        if (texto.length > 2000) throw new HttpError(400, 'La observación no puede pasar de 2.000 caracteres.');
+        await sql`INSERT INTO cuenta_cobro_observaciones (cuenta_id, texto, autor_email) VALUES (${cuentaId}, ${texto}, ${autor})`;
+        await sincronizarObservaciones(sql, cuentaId);
+        await registrar(sql, autor, [{ cuentaId, accion: 'observacion', detalle: texto }]);
+        return ok(await fetchBitacora(sql, cuentaId), 201);
+      }
+      if (kind === 'contratacionHistorial' && request.method === 'GET') return ok(await fetchBitacora(sql, cuentaId));
+      throw new HttpError(405, 'Operación no soportada.');
+    }
+
     // Documentos de Drive de una cuenta de cobro (ver documentosDeCuenta).
     if (kind === 'contratacionDocumentos' || kind === 'contratacionArchivo') {
       const cuentaId = parseId(request.method === 'GET' ? request.query.cuentaId : data.cuentaId, 'La cuenta');
       await assertProject(await projectOfCuenta(sql, cuentaId));
-      return await documentosDeCuenta(request, response, sql, kind, cuentaId, data);
+      return await documentosDeCuenta(request, response, sql, kind, cuentaId, data, autor);
     }
 
     // Importación de la plantilla. Agrega a quien falta y, a quien ya existe,
@@ -366,7 +406,8 @@ export async function handleContratacion(
       if (rows.length === 0) throw new HttpError(400, 'No hay filas para importar.');
       if (rows.length > 1000) throw new HttpError(400, 'Se superó el máximo de 1.000 filas.');
       const periodo = rows.some((row: any) => row?.cuenta) ? parsePeriodo(data.periodo) : null;
-      const { entradas, plan } = planificar(rows, await fetchContratistas(sql, projectId), await fetchCuentas(sql, projectId), periodo);
+      const antes = await fetchCuentas(sql, projectId);
+      const { entradas, plan } = planificar(rows, await fetchContratistas(sql, projectId), antes, periodo);
 
       if (!data.dryRun && entradas.length > 0) {
         // Todo en una sola sentencia: o entra completo, o no entra nada. Los
@@ -427,6 +468,7 @@ export async function handleContratacion(
             observaciones = CASE WHEN cc.observaciones = '' THEN EXCLUDED.observaciones ELSE cc.observaciones END,
             updated_at = NOW()
         `;
+        await registrarImportacion(sql, autor, antes, await fetchCuentas(sql, projectId));
       }
       return ok(plan, data.dryRun ? 200 : 201);
     }
@@ -438,7 +480,7 @@ export async function handleContratacion(
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
     if (code === '42P01') {
       const mensaje = String((error as Error).message);
-      const migracion = mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
+      const migracion = /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
     }
     if (code === '23503') return fail(404, 'El proyecto o el contratista ya no existe.');
@@ -656,7 +698,7 @@ function errorDeEnlace(error: unknown, email: string): never {
   throw error;
 }
 
-async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, email: string, rawUrl: string, quien: string) {
+async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, email: string, rawUrl: string, quien: string, autor: string | null) {
   const id = idDeEnlaceDrive(rawUrl);
   if (!id) throw new HttpError(400, 'Pega el enlace de una carpeta o de un archivo de Google Drive (https://drive.google.com/…).');
   const archivo = await metadatos(token, id).catch((error) => errorDeEnlace(error, email));
@@ -668,6 +710,9 @@ async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, em
     ON CONFLICT (cuenta_id) DO UPDATE SET url = EXCLUDED.url, drive_id = EXCLUDED.drive_id, es_carpeta = EXCLUDED.es_carpeta,
       nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW()
   `;
+  if (actual?.drive_id !== archivo.id) {
+    await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `${actual ? 'Cambió el enlace de Drive a' : 'Vinculó documentos de Drive:'} «${archivo.name}»` }]);
+  }
 }
 
 // Pone al día la lista con lo que hay en Drive: agrega lo nuevo, marca para
@@ -738,12 +783,13 @@ async function documentosDeCuenta(
   kind: 'contratacionDocumentos' | 'contratacionArchivo',
   cuentaId: number,
   data: any,
+  autor: string | null,
 ) {
   const ok = (payload: unknown) => response.status(200).json({ data: payload, meta: {}, errors: [] });
   const fileId = text(request.method === 'GET' ? request.query.fileId : data.fileId);
   const documento = async () => {
     const [row] = (await sql`
-      SELECT file_id, nombre, mime_type, texto FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}
+      SELECT file_id, nombre, mime_type, texto, COALESCE(tipo_manual, tipo) AS tipo FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}
     `) as any[];
     if (!row) throw new HttpError(404, 'Ese documento ya no está en la carpeta de la cuenta.');
     return row;
@@ -775,13 +821,17 @@ async function documentosDeCuenta(
   }
 
   if (request.method === 'PATCH') {
-    await documento();
+    const doc = await documento();
     if (data.releer) {
       await sql`UPDATE cuenta_cobro_documentos SET tipo = NULL, error = '' WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}`;
     } else {
       const tipo = text(data.tipo);
       if (tipo && ![...TIPOS_DOCUMENTO, SIN_IDENTIFICAR].includes(tipo)) throw new HttpError(400, 'Ese tipo de documento no existe.');
       await sql`UPDATE cuenta_cobro_documentos SET tipo_manual = ${tipo || null} WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}`;
+      const [{ tipo: nuevo }] = (await sql`SELECT COALESCE(tipo_manual, tipo) AS tipo FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} AND file_id = ${fileId}`) as any[];
+      if (nuevo !== doc.tipo) {
+        await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `Cambió el tipo de «${doc.nombre}» de ${doc.tipo ?? 'sin leer'} a ${nuevo ?? 'sin leer'}${tipo ? '' : ' (según el OCR)'}` }]);
+      }
     }
     return ok(await fetchDocumentos(sql, cuentaId));
   }
@@ -790,13 +840,14 @@ async function documentosDeCuenta(
     const inicio = Date.now();
     if (typeof data.url === 'string' && !data.url.trim()) {
       await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`;
-      await sql`DELETE FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`;
+      const quitado = (await sql`DELETE FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId} RETURNING nombre`) as any[];
+      if (quitado[0]) await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `Quitó el enlace de Drive «${quitado[0].nombre}»` }]);
       return ok(await fetchDocumentos(sql, cuentaId));
     }
     const { token, email } = await cuentaDeGoogleConectada(sql);
     if (typeof data.url === 'string') {
       const user = await getSessionUser(request, sql);
-      await vincularDrive(sql, cuentaId, token, email, data.url, user?.email ?? '');
+      await vincularDrive(sql, cuentaId, token, email, data.url, user?.email ?? '', autor);
     }
     // Al seguir leyendo (continuar) no hace falta volver a listar la carpeta.
     if (!data.continuar) await revisarCarpeta(sql, cuentaId, token, email);
@@ -805,4 +856,82 @@ async function documentosDeCuenta(
   }
 
   throw new HttpError(405, 'Operación no soportada.');
+}
+
+// ---------------------------------------------------------------------------
+// Historial y observaciones de una cuenta de cobro.
+
+// Datos de la cuenta que se registran campo por campo. Las observaciones van
+// aparte: cada una queda en la lista con su autor y fecha.
+const CAMPOS_HISTORIAL = [
+  'periodo', 'estado', 'fechaRecepcion', 'fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida', 'fechaAprobacion', 'fechaEnvioPago',
+] as const;
+
+interface Cambio { campo: string; antes: string | null; despues: string | null }
+interface Evento { cuentaId: number | string; accion: string; detalle?: string; cambios?: Cambio[] }
+
+// Con antes = null (cuenta nueva) quedan los datos con los que nació.
+function cambiosDeCuenta(antes: any | null, despues: any): Cambio[] {
+  const valor = (x: unknown) => (x === null || x === undefined || x === '' ? null : String(x));
+  return CAMPOS_HISTORIAL
+    .map((campo) => ({ campo, antes: antes ? valor(antes[campo]) : null, despues: valor(despues?.[campo]) }))
+    .filter((cambio) => cambio.antes !== cambio.despues);
+}
+
+async function registrar(sql: SqlClient, autor: string | null, eventos: Evento[]) {
+  if (eventos.length === 0) return;
+  const filas = eventos.map((e) => ({ cuenta_id: Number(e.cuentaId), accion: e.accion, detalle: e.detalle ?? '', cambios: e.cambios ?? [] }));
+  await sql`
+    INSERT INTO cuenta_cobro_historial (cuenta_id, autor_email, accion, detalle, cambios)
+    SELECT x.cuenta_id, ${autor}, x.accion, x.detalle, x.cambios
+    FROM jsonb_to_recordset(${JSON.stringify(filas)}::jsonb) AS x(cuenta_id BIGINT, accion TEXT, detalle TEXT, cambios JSONB)
+  `;
+}
+
+// Lo que cambió la importación, cuenta por cuenta. Si llegó una observación
+// a una cuenta que no tenía, entra también a su lista.
+async function registrarImportacion(sql: SqlClient, autor: string | null, antes: any[], despues: any[]) {
+  const previas = new Map(antes.map((cuenta) => [String(cuenta.id), cuenta]));
+  const eventos: Evento[] = [];
+  for (const cuenta of despues) {
+    const previa = previas.get(String(cuenta.id)) ?? null;
+    const cambios = cambiosDeCuenta(previa, cuenta);
+    if (!previa) eventos.push({ cuentaId: cuenta.id, accion: 'creada', detalle: 'Por importación', cambios });
+    else if (cambios.length > 0) eventos.push({ cuentaId: cuenta.id, accion: 'editada', detalle: 'Por importación', cambios });
+    if (cuenta.observaciones && !previa?.observaciones) {
+      await sql`INSERT INTO cuenta_cobro_observaciones (cuenta_id, texto, autor_email) VALUES (${Number(cuenta.id)}, ${cuenta.observaciones}, ${autor})`;
+    }
+  }
+  await registrar(sql, autor, eventos);
+}
+
+// cuentas_cobro.observaciones = todas las observaciones, una por línea (la
+// columna de la tabla y de la plantilla de Excel).
+const sincronizarObservaciones = (sql: SqlClient, cuentaId: number) => sql`
+  UPDATE cuentas_cobro SET observaciones = COALESCE((
+    SELECT string_agg(texto, chr(10) ORDER BY creada_en, observacion_id) FROM cuenta_cobro_observaciones WHERE cuenta_id = ${cuentaId}
+  ), ''), updated_at = NOW()
+  WHERE cuenta_id = ${cuentaId}
+`;
+
+async function fetchBitacora(sql: SqlClient, cuentaId: number) {
+  const observaciones = (await sql`
+    SELECT o.observacion_id AS id, o.texto, COALESCE(NULLIF(u.nombre, ''), o.autor_email, '') AS autor,
+      TO_CHAR(o.creada_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS fecha
+    FROM cuenta_cobro_observaciones o LEFT JOIN usuarios_autorizados u ON u.email = o.autor_email
+    WHERE o.cuenta_id = ${cuentaId}
+    ORDER BY o.creada_en, o.observacion_id
+  `) as any[];
+  const historial = (await sql`
+    SELECT h.historial_id AS id, h.accion, h.detalle, h.cambios, COALESCE(NULLIF(u.nombre, ''), h.autor_email, '') AS autor,
+      TO_CHAR(h.ocurrido_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS fecha
+    FROM cuenta_cobro_historial h LEFT JOIN usuarios_autorizados u ON u.email = h.autor_email
+    WHERE h.cuenta_id = ${cuentaId}
+    ORDER BY h.ocurrido_en DESC, h.historial_id DESC
+    LIMIT 300
+  `) as any[];
+  return {
+    observaciones: observaciones.map((row) => ({ ...row, id: String(row.id) })),
+    historial: historial.map((row) => ({ ...row, id: String(row.id), cambios: Array.isArray(row.cambios) ? row.cambios : [] })),
+  };
 }

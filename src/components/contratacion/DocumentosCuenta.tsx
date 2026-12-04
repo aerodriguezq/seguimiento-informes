@@ -146,7 +146,7 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
         placeholder="https://drive.google.com/drive/folders/…"
         aria-label={`Enlace de Google Drive de la cuenta de ${mes}`}
         disabled={Boolean(ocupado)}
-        className={`${INPUT} min-w-60 flex-1`}
+        className={`${INPUT} min-w-60 flex-1 text-xs!`}
       />
       <button type="submit" disabled={Boolean(ocupado) || !url.trim()} className="inline-flex items-center gap-1 rounded-md bg-blue-600 px-3 py-1.5 text-[11px]! font-bold! text-white hover:bg-blue-700 disabled:opacity-50">
         <Link2 className="h-3.5 w-3.5" /> Vincular y leer

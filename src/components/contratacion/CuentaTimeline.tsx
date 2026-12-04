@@ -7,6 +7,7 @@ import {
 import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { DateInput, Field, INPUT } from './contratacionFields';
 import { DocumentosCuenta } from './DocumentosCuenta';
+import { BitacoraCuenta } from './BitacoraCuenta';
 
 export const EMPTY_CUENTA = {
   periodo: '', estado: 'Pendiente por radicar', fechaRecepcion: '', fechaDevolucion: '', motivoDevolucion: '',
@@ -125,10 +126,14 @@ interface CuentaTimelineProps {
   defaultOpen: boolean;
   onEdit: (form: Partial<CuentaForm>, foco: string) => void;
   onDelete: () => void;
+  onObservacion: () => void;
 }
 
+// Lo que cambia al guardar la cuenta (sin las observaciones, que van aparte).
+const versionDe = (c: CuentaCobro) => [c.periodo, c.estado, c.fechaRecepcion, c.fechaDevolucion, c.motivoDevolucion, c.fechaRecepcionCorregida, c.fechaAprobacion, c.fechaEnvioPago].join('|');
+
 // Lectura: cada paso de la cuenta, qué fecha tiene y qué le falta.
-export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete }) => {
+export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete, onObservacion }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
   const faltan = camposFaltantes(cuenta);
   const pasos = PASOS.filter((paso) => !paso.opcional || tuvoDevolucion(cuenta));
@@ -171,20 +176,22 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
           {cuenta.motivoDevolucion ? <><strong>Motivo de devolución:</strong> {cuenta.motivoDevolucion}</> : 'Falta el motivo de devolución'}
         </p>
       )}
-      {cuenta.observaciones && <p className="mt-2 text-xs text-slate-600"><strong>Observaciones:</strong> {cuenta.observaciones}</p>}
       {canEdit && !tuvoDevolucion(cuenta) && orden(cuenta.estado) >= orden('Recibida') && orden(cuenta.estado) < orden('Aprobada') && (
         <button type="button" onClick={() => onEdit(cambioDeEstado(cuenta, 'Devuelta con observaciones') as Partial<CuentaForm>, 'motivoDevolucion')} className="mt-3 inline-flex items-center gap-1 text-xs! font-semibold! text-rose-700 hover:underline">
           <Plus className="h-3 w-3" /> Registrar devolución
         </button>
       )}
       <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
+      <BitacoraCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} version={versionDe(cuenta)} onObservacion={onObservacion} />
     </article>
   );
 };
 
 interface CuentaEditorProps {
   contratista: Contratista;
-  cuentaId?: string; // sin él (cuenta nueva) no hay documentos
+  cuentaId?: string; // sin él (cuenta nueva) no hay documentos ni historial
+  canDelete?: boolean;
+  onObservacion?: () => void;
   numero: number | null; // null = cuenta nueva
   initial: CuentaForm;
   foco: string; // campo del paso desde el que se entró
@@ -196,7 +203,7 @@ interface CuentaEditorProps {
 
 // Edición: la misma línea con todos sus campos. Lo obligatorio depende del
 // estado elegido y se valida completo al guardar.
-export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaId, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
+export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaId, canDelete = false, onObservacion, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
   const [form, setForm] = useState<CuentaForm>(initial);
   const formRef = useRef<HTMLFormElement>(null);
   const [conDevolucion, setConDevolucion] = useState(tuvoDevolucion(initial));
@@ -256,9 +263,12 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaI
             <button type="button" onClick={() => setConDevolucion(true)} className="inline-flex items-center gap-1 font-semibold text-rose-700 hover:underline"><Plus className="h-3 w-3" /> <span className="text-[11px]">Agregar devolución y corrección</span></button>
           )}
 
-          <Field label="Observaciones cuenta de cobro">
-            <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
-          </Field>
+          {/* En una cuenta ya creada las observaciones se agregan una a una (abajo). */}
+          {!cuentaId && (
+            <Field label="Observación">
+              <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
+            </Field>
+          )}
         </fieldset>
         {faltan.length > 0 && (
           <p className="mt-3 flex items-start gap-1.5 text-amber-800" role="status">
@@ -272,6 +282,10 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, cuentaI
       </form>
       {/* Fuera del formulario: tiene el suyo y no cuenta como cambio sin guardar. */}
       {cuentaId && <DocumentosCuenta cuentaId={cuentaId} mes={form.periodo ? fmtPeriodo(form.periodo) : `la cuenta No. ${numero}`} canEdit={!isSaving} />}
+      {cuentaId && (
+        <BitacoraCuenta cuentaId={cuentaId} mes={form.periodo ? fmtPeriodo(form.periodo) : `la cuenta No. ${numero}`} canEdit={!isSaving} canDelete={canDelete && !isSaving}
+          version={`${numero}`} onObservacion={() => onObservacion?.()} />
+      )}
     </article>
   );
 };

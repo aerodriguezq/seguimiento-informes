@@ -205,7 +205,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                   <button
                     type="button"
                     onClick={() => { setNotice(''); setEditing({ id: null, form: { periodo: todayIso().slice(0, 7) } }); }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"
                   >
                     <Plus className="h-3 w-3" /> Agregar cuenta
                   </button>
@@ -223,6 +223,8 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     key={cuenta.id}
                     contratista={contratista}
                     cuentaId={cuenta.id}
+                    canDelete={canDelete}
+                    onObservacion={() => void onChanged()}
                     numero={cuenta.numero}
                     initial={{ ...pickForm(EMPTY_CUENTA, cuenta), ...editing.form }}
                     foco={editing.foco ?? ''}
@@ -241,6 +243,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     defaultOpen={i === 0}
                     onEdit={(next, foco) => { setNotice(''); setEditing({ id: cuenta.id, form: next, foco }); }}
                     onDelete={() => void handleDeleteCuenta(cuenta)}
+                    onObservacion={() => void onChanged()}
                   />
                 )
               ))}
