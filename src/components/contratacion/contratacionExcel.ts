@@ -1,5 +1,5 @@
-import { Contratista, CuentaCobro, cuentaVisible, fmtPeriodo, fullName, todayIso } from './contratacionShared';
-import { COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, PlantillaLeida, leerPestana, normalizeText } from '../../../server/contratacion-plantilla';
+import { Contratista, CuentaCobro, cuentaVisible, fmtDate, fmtPeriodo, fullName, todayIso } from './contratacionShared';
+import { COLUMNS as COLUMNAS_PLANTILLA, Col, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, PlantillaLeida, leerPestana, normalizeText } from '../../../server/contratacion-plantilla';
 
 const GROUPS = {
   datos: { title: 'DATOS DEL CONTRATISTA', color: 'FF1F4E5F' },
@@ -21,6 +21,29 @@ export async function leerArchivo(buffer: ArrayBuffer): Promise<PlantillaLeida> 
 }
 
 const toExcelDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
+
+// Solo se exporta: al importar, una columna que no está en la plantilla se ignora.
+const DEVOLUCIONES = 'devoluciones';
+const COLUMNS: Col[] = [...COLUMNAS_PLANTILLA, { header: 'Devoluciones', key: DEVOLUCIONES, group: 'cuenta', width: 60 }];
+
+// "2 devoluciones · No. 2 pendiente de corrección" y, debajo, cada una con sus fechas y motivo.
+export function resumenDevoluciones(devoluciones: CuentaCobro['devoluciones'] | undefined): string {
+  if (!devoluciones?.length) return 'Sin devoluciones';
+  const ultima = devoluciones[devoluciones.length - 1];
+  const estado = ultima.fechaRecepcionCorregida
+    ? (devoluciones.length === 1 ? 'Recibida corregida' : 'Todas recibidas corregidas')
+    : `No. ${ultima.numero} pendiente de corrección`;
+  const lineas = devoluciones.map((d) => [
+    `No. ${d.numero}`,
+    `devuelta ${d.fechaDevolucion ? fmtDate(d.fechaDevolucion) : 'sin fecha'}`,
+    d.fechaRecepcionCorregida ? `corregida ${fmtDate(d.fechaRecepcionCorregida)}` : 'pendiente',
+    d.motivo ? `Motivo: ${d.motivo}` : '',
+  ].filter(Boolean).join(' · '));
+  return [`${devoluciones.length} ${devoluciones.length === 1 ? 'devolución' : 'devoluciones'} · ${estado}`, ...lineas].join('\n');
+}
+
+const valorDe = (fuente: Record<string, any> | null, key: string) =>
+  key === DEVOLUCIONES ? (fuente ? resumenDevoluciones(fuente.devoluciones) : null) : fuente?.[key];
 
 export async function exportarExcel(contratistas: Contratista[], periodo: string, projectName: string): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
@@ -52,7 +75,7 @@ export async function exportarExcel(contratistas: Contratista[], periodo: string
     const cuenta = cuentaVisible(c, periodo);
     COLUMNS.forEach((col, i) => {
       const source = (col.group === 'cuenta' ? cuenta : c) as Record<string, any> | null;
-      const value = source?.[col.key];
+      const value = valorDe(source, col.key);
       const cell = sheet.getCell(r + 3, i + 1);
       cell.alignment = { vertical: 'top', wrapText: true };
       if (col.key === 'documentosCompletos') cell.dataValidation = { type: 'list', allowBlank: true, formulae: ['Listas!$A$2:$A$4'] };
@@ -86,9 +109,10 @@ export async function exportarExcel(contratistas: Contratista[], periodo: string
         history.getCell(rowNumber, i + 1).value = value;
       });
       cuentaCols.forEach((col, i) => {
-        const value = (cuenta as any)[col.key];
+        const value = valorDe(cuenta as Record<string, any>, col.key);
         if (!value) return;
         const cell = history.getCell(rowNumber, i + 7);
+        cell.alignment = { vertical: 'top', wrapText: true };
         cell.value = col.type === 'date' ? toExcelDate(value) : value;
         if (col.type === 'date') cell.numFmt = 'dd/mm/yyyy';
       });
