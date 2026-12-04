@@ -19,6 +19,16 @@ export interface CuentaCobro {
   fechaAprobacion: string | null;
   fechaEnvioPago: string | null;
   observaciones: string;
+  devoluciones: Devolucion[]; // de la primera a la última
+}
+
+// Cada devolución queda guardada; los campos de devolución de la cuenta son
+// los de la última.
+export interface Devolucion {
+  numero: number;
+  fechaDevolucion: string | null;
+  motivo: string;
+  fechaRecepcionCorregida: string | null;
 }
 
 export interface Contratista {
@@ -79,6 +89,14 @@ export function todayIso(): string {
 export function cambioDeEstado(cuenta: { [K in FechaCuenta]: string | null }, estado: string): Partial<CuentaCobro> {
   const campo = FECHA_POR_ESTADO[estado];
   return campo && !cuenta[campo] ? { estado, [campo]: todayIso() } : { estado };
+}
+
+// Ya volvió corregida la última devolución: otra devolución abre una nueva.
+export const devolucionCerrada = (cuenta: { devoluciones?: Devolucion[] }) => Boolean(cuenta.devoluciones?.at(-1)?.fechaRecepcionCorregida);
+
+// Borrador de una devolución nueva (la anterior queda guardada tal cual).
+export function borradorNuevaDevolucion(): Record<string, string> {
+  return { estado: 'Devuelta con observaciones', fechaDevolucion: todayIso(), motivoDevolucion: '', fechaRecepcionCorregida: '', nuevaDevolucion: '1' };
 }
 
 export function fmtDate(iso: string | null): string {

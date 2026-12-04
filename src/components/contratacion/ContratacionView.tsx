@@ -7,7 +7,7 @@ import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import {
   Contratista, CuentaCobro, RegresoGoogle, DOCUMENTOS_OPCIONES, DOCUMENTOS_STYLE, ESTADOS_CUENTA, ESTADO_STYLE,
-  cambioDeEstado, camposFaltantes, contratacionRequest, cuentaVisible, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
+  borradorNuevaDevolucion, cambioDeEstado, camposFaltantes, contratacionRequest, cuentaVisible, devolucionCerrada, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
 } from './contratacionShared';
 import { exportarExcel } from './contratacionExcel';
 import { ContratistaDrawer, CuentaDraft } from './ContratistaDrawer';
@@ -173,6 +173,11 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   };
 
   const handleEstado = (c: Contratista, cuenta: CuentaCobro, next: string) => {
+    // Devolverla otra vez abre una devolución nueva, con su propio motivo.
+    if (next === 'Devuelta con observaciones' && cuenta.estado !== next && devolucionCerrada(cuenta)) {
+      setDrawer({ id: c.id, cuenta: { id: cuenta.id, form: borradorNuevaDevolucion() as CuentaDraft['form'], foco: 'motivoDevolucion' } });
+      return;
+    }
     const change = cambioDeEstado(cuenta, next);
     // Si al nuevo estado le faltan campos obligatorios, se abre la línea de
     // tiempo para completarlos antes de guardar.

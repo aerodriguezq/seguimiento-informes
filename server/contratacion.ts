@@ -223,10 +223,15 @@ export async function handleContratacion(
     if (kind === 'contratacion' && request.method === 'GET') {
       const projectId = parseId(request.query.projectId, 'El proyecto');
       await assertProject(projectId);
-      const [contratistas, cuentas] = await Promise.all([fetchContratistas(sql, projectId), fetchCuentas(sql, projectId)]);
+      const [contratistas, cuentas, devoluciones] = await Promise.all([
+        fetchContratistas(sql, projectId), fetchCuentas(sql, projectId), fetchDevoluciones(sql, projectId),
+      ]);
       return ok(contratistas.map((c) => ({
         ...mapContratista(c),
-        cuentas: cuentas.filter((cuenta) => String(cuenta.contratistaId) === String(c.id)).map(mapCuenta),
+        cuentas: cuentas.filter((cuenta) => String(cuenta.contratistaId) === String(c.id)).map((cuenta) => ({
+          ...mapCuenta(cuenta),
+          devoluciones: devoluciones.filter((d) => String(d.cuentaId) === String(cuenta.id)).map(({ cuentaId, ...d }) => d),
+        })),
       })));
     }
 
@@ -288,7 +293,9 @@ export async function handleContratacion(
         `) as any[];
         const cuentaId = Number(row.id);
         if (c.observaciones) await sql`INSERT INTO cuenta_cobro_observaciones (cuenta_id, texto, autor_email) VALUES (${cuentaId}, ${c.observaciones}, ${autor})`;
-        const [nueva] = await fetchCuentas(sql, await projectOfContratista(sql, contratistaId), cuentaId);
+        const projectId = await projectOfContratista(sql, contratistaId);
+        await asegurarDevoluciones(sql, projectId, autor);
+        const [nueva] = await fetchCuentas(sql, projectId, cuentaId);
         await registrar(sql, autor, [{ cuentaId, accion: 'creada', cambios: cambiosDeCuenta(null, nueva) }]);
         return ok({ id: String(row.id) }, 201);
       }
@@ -301,6 +308,24 @@ export async function handleContratacion(
         const merged = { ...current, ...data, observaciones: current.observaciones };
         const periodo = parsePeriodo(merged.periodo);
         const c = parseCuentaCompleta(merged);
+        const devoluciones = (await sql`
+          SELECT numero, TO_CHAR(fecha_recepcion_corregida, 'YYYY-MM-DD') AS corregida
+          FROM cuenta_cobro_devoluciones WHERE cuenta_id = ${id} ORDER BY numero
+        `) as any[];
+        const ultima = devoluciones.at(-1) ?? null;
+        const nuevaDevolucion = data.nuevaDevolucion === true || data.nuevaDevolucion === '1';
+        const conDevolucion = Boolean(c.fechaDevolucion || c.motivoDevolucion || c.fechaRecepcionCorregida);
+        // Una devolución nueva solo cuando la anterior ya volvió corregida, y
+        // con fecha posterior: así la secuencia queda estable.
+        if (nuevaDevolucion) {
+          if (ultima && !ultima.corregida) {
+            throw new HttpError(400, `La devolución No. ${ultima.numero} aún no tiene fecha de recepción corregida. Regístrala antes de una nueva devolución.`);
+          }
+          if (!c.fechaDevolucion || !c.motivoDevolucion) throw new HttpError(400, 'La nueva devolución necesita fecha y motivo.');
+          if (ultima && c.fechaDevolucion < ultima.corregida) {
+            throw new HttpError(400, `La nueva devolución no puede ser anterior a la recepción corregida de la devolución No. ${ultima.numero} (${ultima.corregida.split('-').reverse().join('/')}).`);
+          }
+        }
         await sql`
           UPDATE cuentas_cobro SET periodo = ${periodo}::date, estado = ${c.estado}, fecha_recepcion = ${c.fechaRecepcion}::date,
             fecha_devolucion = ${c.fechaDevolucion}::date, motivo_devolucion = ${c.motivoDevolucion},
@@ -308,9 +333,34 @@ export async function handleContratacion(
             fecha_envio_pago = ${c.fechaEnvioPago}::date, observaciones = ${c.observaciones}, updated_at = NOW()
           WHERE cuenta_id = ${id}
         `;
+        let detalle = '';
+        let antes: any = current;
+        if (nuevaDevolucion) {
+          const numero = (ultima?.numero ?? 0) + 1;
+          await sql`
+            INSERT INTO cuenta_cobro_devoluciones (cuenta_id, numero, fecha_devolucion, motivo, fecha_recepcion_corregida, creada_por)
+            VALUES (${id}, ${numero}, ${c.fechaDevolucion}::date, ${c.motivoDevolucion}, ${c.fechaRecepcionCorregida}::date, ${autor})
+          `;
+          detalle = `Nueva devolución No. ${numero}`;
+          antes = { ...current, fechaDevolucion: null, motivoDevolucion: null, fechaRecepcionCorregida: null };
+        } else if (conDevolucion) {
+          // Los campos de la cuenta son los de su última devolución.
+          await sql`
+            INSERT INTO cuenta_cobro_devoluciones (cuenta_id, numero, fecha_devolucion, motivo, fecha_recepcion_corregida, creada_por)
+            VALUES (${id}, ${ultima?.numero ?? 1}, ${c.fechaDevolucion}::date, ${c.motivoDevolucion}, ${c.fechaRecepcionCorregida}::date, ${autor})
+            ON CONFLICT (cuenta_id, numero) DO UPDATE SET fecha_devolucion = EXCLUDED.fecha_devolucion, motivo = EXCLUDED.motivo,
+              fecha_recepcion_corregida = EXCLUDED.fecha_recepcion_corregida
+          `;
+          if (devoluciones.length > 1) detalle = `Devolución No. ${ultima.numero}`;
+        } else if (ultima) {
+          // Se quitó la devolución en curso: vuelve a verse la anterior.
+          await sql`DELETE FROM cuenta_cobro_devoluciones WHERE cuenta_id = ${id} AND numero = ${ultima.numero}`;
+          detalle = `Quitó la devolución No. ${ultima.numero}`;
+        }
+        await sincronizarDevolucion(sql, id);
         const [despues] = await fetchCuentas(sql, projectId, id);
-        const cambios = cambiosDeCuenta(current, despues);
-        if (cambios.length > 0) await registrar(sql, autor, [{ cuentaId: id, accion: 'editada', cambios }]);
+        const cambios = cambiosDeCuenta(antes, despues);
+        if (cambios.length > 0 || detalle) await registrar(sql, autor, [{ cuentaId: id, accion: 'editada', detalle, cambios }]);
         return ok({ id: String(id) });
       }
       if (request.method === 'DELETE') {
@@ -468,6 +518,7 @@ export async function handleContratacion(
             observaciones = CASE WHEN cc.observaciones = '' THEN EXCLUDED.observaciones ELSE cc.observaciones END,
             updated_at = NOW()
         `;
+        await asegurarDevoluciones(sql, projectId, autor);
         await registrarImportacion(sql, autor, antes, await fetchCuentas(sql, projectId));
       }
       return ok(plan, data.dryRun ? 200 : 201);
@@ -480,7 +531,7 @@ export async function handleContratacion(
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
     if (code === '42P01') {
       const mensaje = String((error as Error).message);
-      const migracion = /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
+      const migracion = mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
     }
     if (code === '23503') return fail(404, 'El proyecto o el contratista ya no existe.');
@@ -934,4 +985,48 @@ async function fetchBitacora(sql: SqlClient, cuentaId: number) {
     observaciones: observaciones.map((row) => ({ ...row, id: String(row.id) })),
     historial: historial.map((row) => ({ ...row, id: String(row.id), cambios: Array.isArray(row.cambios) ? row.cambios : [] })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Devoluciones: cada una queda guardada con su número. Las columnas de
+// devolución de cuentas_cobro son copia de la última.
+
+const fetchDevoluciones = (sql: SqlClient, projectId: number) => sql`
+  SELECT d.cuenta_id::text AS "cuentaId", d.numero, TO_CHAR(d.fecha_devolucion, 'YYYY-MM-DD') AS "fechaDevolucion", d.motivo,
+    TO_CHAR(d.fecha_recepcion_corregida, 'YYYY-MM-DD') AS "fechaRecepcionCorregida"
+  FROM cuenta_cobro_devoluciones d
+  JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+  JOIN contratistas c ON c.contratista_id = cc.contratista_id
+  WHERE c.proyecto_id = ${projectId}
+  ORDER BY d.cuenta_id, d.numero
+` as unknown as Promise<any[]>;
+
+const sincronizarDevolucion = (sql: SqlClient, cuentaId: number) => sql`
+  UPDATE cuentas_cobro SET
+    fecha_devolucion = (SELECT fecha_devolucion FROM cuenta_cobro_devoluciones WHERE cuenta_id = ${cuentaId} ORDER BY numero DESC LIMIT 1),
+    motivo_devolucion = COALESCE((SELECT motivo FROM cuenta_cobro_devoluciones WHERE cuenta_id = ${cuentaId} ORDER BY numero DESC LIMIT 1), ''),
+    fecha_recepcion_corregida = (SELECT fecha_recepcion_corregida FROM cuenta_cobro_devoluciones WHERE cuenta_id = ${cuentaId} ORDER BY numero DESC LIMIT 1)
+  WHERE cuenta_id = ${cuentaId}
+`;
+
+// Después de crear o importar: lo que llegó a las columnas de devolución pasa
+// a la última devolución (solo los datos vacíos) o, si no tenía, a la No. 1.
+async function asegurarDevoluciones(sql: SqlClient, projectId: number, autor: string | null) {
+  await sql`
+    UPDATE cuenta_cobro_devoluciones d SET
+      fecha_devolucion = COALESCE(d.fecha_devolucion, cc.fecha_devolucion),
+      motivo = CASE WHEN d.motivo = '' THEN cc.motivo_devolucion ELSE d.motivo END,
+      fecha_recepcion_corregida = COALESCE(d.fecha_recepcion_corregida, cc.fecha_recepcion_corregida)
+    FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id
+    WHERE d.cuenta_id = cc.cuenta_id AND c.proyecto_id = ${projectId}
+      AND d.numero = (SELECT MAX(x.numero) FROM cuenta_cobro_devoluciones x WHERE x.cuenta_id = d.cuenta_id)
+  `;
+  await sql`
+    INSERT INTO cuenta_cobro_devoluciones (cuenta_id, numero, fecha_devolucion, motivo, fecha_recepcion_corregida, creada_por)
+    SELECT cc.cuenta_id, 1, cc.fecha_devolucion, cc.motivo_devolucion, cc.fecha_recepcion_corregida, ${autor}
+    FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id
+    WHERE c.proyecto_id = ${projectId}
+      AND (cc.fecha_devolucion IS NOT NULL OR cc.motivo_devolucion <> '' OR cc.fecha_recepcion_corregida IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM cuenta_cobro_devoluciones x WHERE x.cuenta_id = cc.cuenta_id)
+  `;
 }

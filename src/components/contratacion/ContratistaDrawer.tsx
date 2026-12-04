@@ -223,6 +223,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     key={cuenta.id}
                     contratista={contratista}
                     cuentaId={cuenta.id}
+                    devoluciones={cuenta.devoluciones}
                     canDelete={canDelete}
                     onObservacion={() => void onChanged()}
                     numero={cuenta.numero}
