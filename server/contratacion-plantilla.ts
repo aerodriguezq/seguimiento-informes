@@ -4,6 +4,64 @@
 
 export const DOCUMENTOS_OPCIONES = ['Sí', 'No', 'Pendiente'] as const;
 
+// Checklist de cada contratista. Se marca en su ficha; no viene en la plantilla.
+export const CHECKLIST_CONTRATISTA = [
+  { key: 'arl', label: 'Afiliación a la ARL' },
+  { key: 'contratoFisico', label: 'Contrato firmado en físico' },
+  { key: 'contratoDigital', label: 'Copia digital del contrato' },
+  { key: 'instructivo', label: 'Instructivo de cómo se maneja entregado' },
+] as const;
+export type ChecklistKey = (typeof CHECKLIST_CONTRATISTA)[number]['key'];
+
+// Cuántas cuentas de cobro debe tener una persona: una por mes calendario,
+// desde el mes de inicio hasta el de fin. Si el contrato se liquida antes, se
+// cuenta hasta el mes de la liquidación. El primer y el último mes pueden ser
+// parciales (se informan sus días). Fechas en formato YYYY-MM-DD.
+export interface CalculoCuentas {
+  total: number; // las que debe tener
+  porContrato: number | null; // las que serían hasta la fecha de fin (null si no hay fecha de fin)
+  desde: string; // YYYY-MM
+  hasta: string; // YYYY-MM
+  liquidada: boolean;
+  diasPrimerMes: number | null; // null = mes completo
+  diasUltimoMes: number | null;
+}
+
+const ultimoDia = (anio: number, mes: number) => new Date(Date.UTC(anio, mes, 0)).getUTCDate();
+const partes = (iso: string) => iso.split('-').map(Number) as [number, number, number];
+const mesesEntre = (a: string, b: string) => {
+  const [ya, ma] = partes(a);
+  const [yb, mb] = partes(b);
+  return (yb * 12 + mb) - (ya * 12 + ma) + 1;
+};
+
+export function calcularCuentas(inicio: string | null | undefined, fin: string | null | undefined, liquidacion?: string | null): CalculoCuentas | null {
+  if (!inicio) return null;
+  const finValido = fin && fin >= inicio ? fin : null;
+  const liquidada = Boolean(liquidacion && liquidacion >= inicio && (!finValido || liquidacion < finValido));
+  const hasta = liquidada ? liquidacion! : finValido;
+  if (!hasta) return null;
+  const [yi, mi, di] = partes(inicio);
+  const [yh, mh, dh] = partes(hasta);
+  const total = mesesEntre(inicio, hasta);
+  let diasPrimerMes: number | null = di > 1 ? ultimoDia(yi, mi) - di + 1 : null;
+  let diasUltimoMes: number | null = dh < ultimoDia(yh, mh) ? dh : null;
+  if (total === 1) {
+    const dias = dh - di + 1;
+    diasPrimerMes = dias < ultimoDia(yi, mi) ? dias : null;
+    diasUltimoMes = null;
+  }
+  return {
+    total,
+    porContrato: finValido ? mesesEntre(inicio, finValido) : null,
+    desde: inicio.slice(0, 7),
+    hasta: hasta.slice(0, 7),
+    liquidada,
+    diasPrimerMes,
+    diasUltimoMes,
+  };
+}
+
 export const ESTADOS_CUENTA = [
   'Pendiente por radicar',
   'Recibida',

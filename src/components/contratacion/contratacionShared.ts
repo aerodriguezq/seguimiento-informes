@@ -2,9 +2,13 @@
 // viven en server/contratacion-plantilla.ts.
 
 export {
-  CAMPO_CUENTA_LABEL, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, camposRequeridos, normalizeText,
+  CAMPO_CUENTA_LABEL, CHECKLIST_CONTRATISTA, DOCUMENTOS_OPCIONES, calcularCuentas, ESTADOS_CUENTA, camposFaltantes, camposRequeridos, normalizeText,
 } from '../../../server/contratacion-plantilla';
-export type { CampoCuenta } from '../../../server/contratacion-plantilla';
+export type { CalculoCuentas, CampoCuenta, ChecklistKey } from '../../../server/contratacion-plantilla';
+import type { ChecklistKey } from '../../../server/contratacion-plantilla';
+
+// Un punto marcado del checklist: quién (correo y nombre) y cuándo.
+export interface PuntoChecklist { por: string | null; nombre: string; en: string }
 
 export interface CuentaCobro {
   id: string;
@@ -51,7 +55,11 @@ export interface Contratista {
   fechaRecepcionContrato: string | null;
   numeroContrato: string;
   fechaInicio: string | null;
+  fechaFin: string | null;
+  fechaLiquidacion: string | null; // si el contrato se liquida antes de la fecha de fin
+  motivoLiquidacion: string;
   observaciones: string;
+  checklist: Partial<Record<ChecklistKey, PuntoChecklist>>; // los puntos sin marcar no vienen
   cuentas: CuentaCobro[]; // de la más reciente a la más antigua
 }
 

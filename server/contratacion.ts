@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from './admin-auth.js';
-import { CAMPO_CUENTA_LABEL, COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
+import { CAMPO_CUENTA_LABEL, CHECKLIST_CONTRATISTA, COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
 import { readSheetsToken } from './google-oauth.js';
 import { getSheetValues, getSpreadsheetInfo } from './google-sheets.js';
 import { getDriveAccessToken } from './google-drive.js';
@@ -19,7 +19,7 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
-  'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion',
+  'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -94,8 +94,18 @@ function parseContratista(data: any) {
     fechaRecepcionContrato: parseDate(data?.fechaRecepcionContrato, 'Recepción de contrato'),
     numeroContrato: text(data?.numeroContrato),
     fechaInicio: parseDate(data?.fechaInicio, 'Fecha de inicio'),
+    fechaFin: parseDate(data?.fechaFin, 'Fecha de fin'),
+    fechaLiquidacion: parseDate(data?.fechaLiquidacion, 'Liquidación anticipada'),
+    motivoLiquidacion: text(data?.motivoLiquidacion),
     observaciones: text(data?.observaciones),
   };
+}
+
+// Fin después del inicio; la liquidación anticipada, entre los dos.
+function validarFechasContrato(c: { fechaInicio: string | null; fechaFin: string | null; fechaLiquidacion: string | null }) {
+  if (c.fechaInicio && c.fechaFin && c.fechaFin < c.fechaInicio) throw new HttpError(400, 'La fecha de fin no puede ser anterior a la de inicio.');
+  if (c.fechaLiquidacion && c.fechaInicio && c.fechaLiquidacion < c.fechaInicio) throw new HttpError(400, 'La liquidación anticipada no puede ser anterior a la fecha de inicio.');
+  if (c.fechaLiquidacion && c.fechaFin && c.fechaLiquidacion >= c.fechaFin) throw new HttpError(400, 'La liquidación anticipada debe ser antes de la fecha de fin del contrato.');
 }
 
 function parseCuenta(data: any) {
@@ -131,8 +141,14 @@ const fetchContratistas = (sql: SqlClient, projectId: number, id: number | null 
     TO_CHAR(fecha_recepcion_contrato, 'YYYY-MM-DD') AS "fechaRecepcionContrato",
     numero_contrato AS "numeroContrato",
     TO_CHAR(fecha_inicio, 'YYYY-MM-DD') AS "fechaInicio",
-    observaciones
-  FROM contratistas
+    TO_CHAR(fecha_fin, 'YYYY-MM-DD') AS "fechaFin",
+    TO_CHAR(fecha_liquidacion, 'YYYY-MM-DD') AS "fechaLiquidacion",
+    motivo_liquidacion AS "motivoLiquidacion",
+    observaciones,
+    -- Cada punto marcado, con el nombre de quien lo marcó.
+    (SELECT COALESCE(jsonb_object_agg(e.key, e.value || jsonb_build_object('nombre', COALESCE(u.nombre, ''))), '{}'::jsonb)
+       FROM jsonb_each(c.checklist) e LEFT JOIN usuarios_autorizados u ON u.email = e.value->>'por') AS checklist
+  FROM contratistas c
   WHERE proyecto_id = ${projectId} AND (${id}::bigint IS NULL OR contratista_id = ${id}::bigint)
   ORDER BY numero ASC
 ` as unknown as Promise<any[]>;
@@ -240,13 +256,16 @@ export async function handleContratacion(
         const projectId = parseId(data.projectId, 'El proyecto');
         await assertProject(projectId);
         const c = parseContratista(data);
+        validarFechasContrato(c);
         await assertContratoLibre(sql, projectId, c.numeroContrato, null);
         const [row] = (await sql`
           INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, honorarios_mensuales,
-            fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio, observaciones)
+            fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio,
+            fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones)
           SELECT ${projectId}::bigint, COALESCE(MAX(numero), 0) + 1, ${c.nombres}, ${c.apellidos}, ${c.cedula}, ${c.celular}, ${c.celular2},
             ${c.cargo}, ${c.municipio}, ${c.honorarios}::numeric, ${c.fechaSolicitudDocumentos}::date, ${c.documentosCompletos},
-            ${c.fechaSolicitudJuridica}::date, ${c.fechaRecepcionContrato}::date, ${c.numeroContrato}, ${c.fechaInicio}::date, ${c.observaciones}
+            ${c.fechaSolicitudJuridica}::date, ${c.fechaRecepcionContrato}::date, ${c.numeroContrato}, ${c.fechaInicio}::date,
+            ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}
           FROM contratistas WHERE proyecto_id = ${projectId}::bigint
           RETURNING contratista_id AS id
         `) as any[];
@@ -259,13 +278,16 @@ export async function handleContratacion(
         // Cambios parciales: lo que no viene en data conserva su valor.
         const [current] = await fetchContratistas(sql, projectId, id);
         const c = parseContratista({ ...current, ...data });
+        validarFechasContrato(c);
         await assertContratoLibre(sql, projectId, c.numeroContrato, id);
         await sql`
           UPDATE contratistas SET nombres = ${c.nombres}, apellidos = ${c.apellidos}, cedula = ${c.cedula}, celular = ${c.celular},
             celular2 = ${c.celular2}, cargo = ${c.cargo}, municipio = ${c.municipio}, honorarios_mensuales = ${c.honorarios}::numeric,
             fecha_solicitud_documentos = ${c.fechaSolicitudDocumentos}::date, documentos_completos = ${c.documentosCompletos},
             fecha_solicitud_juridica = ${c.fechaSolicitudJuridica}::date, fecha_recepcion_contrato = ${c.fechaRecepcionContrato}::date,
-            numero_contrato = ${c.numeroContrato}, fecha_inicio = ${c.fechaInicio}::date, observaciones = ${c.observaciones}, updated_at = NOW()
+            numero_contrato = ${c.numeroContrato}, fecha_inicio = ${c.fechaInicio}::date,
+            fecha_fin = ${c.fechaFin}::date, fecha_liquidacion = ${c.fechaLiquidacion}::date, motivo_liquidacion = ${c.motivoLiquidacion},
+            observaciones = ${c.observaciones}, updated_at = NOW()
           WHERE contratista_id = ${id}
         `;
         return ok({ id: String(id) });
@@ -374,8 +396,8 @@ export async function handleContratacion(
     }
 
     // Abre de una vez la cuenta del mes ("Pendiente por radicar") para todo
-    // el personal que aún no la tiene. Quien inicia después de ese mes queda
-    // por fuera.
+    // el personal que aún no la tiene. Quien inicia después de ese mes, o
+    // terminó (o se liquidó) antes, queda por fuera.
     if (kind === 'contratacionGenerar' && request.method === 'POST') {
       const projectId = parseId(data.projectId, 'El proyecto');
       await assertProject(projectId);
@@ -386,6 +408,7 @@ export async function handleContratacion(
         FROM contratistas c
         WHERE c.proyecto_id = ${projectId}
           AND (c.fecha_inicio IS NULL OR c.fecha_inicio < (${periodo}::date + INTERVAL '1 month'))
+          AND (COALESCE(c.fecha_liquidacion, c.fecha_fin) IS NULL OR COALESCE(c.fecha_liquidacion, c.fecha_fin) >= ${periodo}::date)
         ON CONFLICT (contratista_id, periodo) DO NOTHING
         RETURNING cuenta_id AS id
       `) as any[];
@@ -411,6 +434,21 @@ export async function handleContratacion(
         `;
         return ok(hoja);
       }
+    }
+
+    // Checklist del contratista: se marca o desmarca un punto a la vez.
+    if (kind === 'contratacionChecklist' && request.method === 'PATCH') {
+      const id = parseId(data.contratistaId, 'El contratista');
+      const item = String(data.item ?? '');
+      if (!CHECKLIST_CONTRATISTA.some((punto) => punto.key === item)) throw new HttpError(400, 'Ese punto no está en el checklist.');
+      await assertProject(await projectOfContratista(sql, id));
+      await (data.hecho
+        ? sql`
+            UPDATE contratistas SET updated_at = NOW(), checklist = checklist || jsonb_build_object(${item}::text,
+              jsonb_build_object('por', ${autor}::text, 'en', TO_CHAR(NOW() AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD')))
+            WHERE contratista_id = ${id}`
+        : sql`UPDATE contratistas SET updated_at = NOW(), checklist = checklist - ${item}::text WHERE contratista_id = ${id}`);
+      return ok({ id: String(id), item, hecho: Boolean(data.hecho) });
     }
 
     // Devoluciones de una cuenta, una por una (ver devolucionesDeCuenta).
@@ -542,6 +580,9 @@ export async function handleContratacion(
       const mensaje = String((error as Error).message);
       const migracion = mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
+    }
+    if (code === '42703' && /checklist|fecha_fin|fecha_liquidacion|motivo_liquidacion/.test(String((error as Error).message))) {
+      return fail(503, 'Falta ejecutar la migración 065 (Contratación) en la base de datos.');
     }
     if (code === '23503') return fail(404, 'El proyecto o el contratista ya no existe.');
     if (code === '23505') {

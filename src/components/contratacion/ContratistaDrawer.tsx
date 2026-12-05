@@ -2,15 +2,17 @@ import React, { useState } from 'react';
 import { CheckCircle2, Plus, Reply, Trash2, X } from 'lucide-react';
 import { CampoConSugerencias, ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { CurrencyInput } from '../common/CurrencyInput';
+import { ChecklistContratista, avanceChecklist } from './ChecklistContratista';
+import { PrevisionCuentas } from './PrevisionCuentas';
 import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
 import { DateInput, Field, INPUT } from './contratacionFields';
 import { Seccion } from './ContratacionShell';
-import { Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, contratacionRequest, fmtPeriodo, fullName, todayIso } from './contratacionShared';
+import { CHECKLIST_CONTRATISTA, Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, contratacionRequest, fmtPeriodo, fullName, todayIso } from './contratacionShared';
 
 const EMPTY_PERSONA = {
   nombres: '', apellidos: '', cedula: '', celular: '', celular2: '', cargo: '', municipio: '', honorarios: '',
   fechaSolicitudDocumentos: '', documentosCompletos: 'Pendiente', fechaSolicitudJuridica: '', fechaRecepcionContrato: '',
-  numeroContrato: '', fechaInicio: '', observaciones: '',
+  numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '', observaciones: '',
 };
 type PersonaForm = typeof EMPTY_PERSONA;
 
@@ -18,7 +20,7 @@ function pickForm<T extends Record<string, string>>(empty: T, source: object): T
   return Object.fromEntries(Object.keys(empty).map((key) => [key, String((source as any)[key] ?? '')])) as T;
 }
 
-type FichaTab = 'datos' | 'contratacion';
+export type FichaTab = 'datos' | 'contratacion' | 'checklist';
 
 export interface CuentaDraft { id: string | null; form: Partial<CuentaForm>; foco?: string }
 
@@ -31,6 +33,7 @@ interface ContratistaDrawerProps {
   cargos: string[];
   municipios: string[];
   initialCuenta?: CuentaDraft; // abre directo una cuenta en edición
+  initialTab?: FichaTab;
   initialNotice?: string;
   onClose: () => void;
   onCreated: (id: string) => void;
@@ -39,14 +42,14 @@ interface ContratistaDrawerProps {
 }
 
 export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
-  contratista, projectId, seccion, canEdit, canDelete, cargos, municipios, initialCuenta, initialNotice, onClose, onCreated, onDelete, onChanged,
+  contratista, projectId, seccion, canEdit, canDelete, cargos, municipios, initialCuenta, initialTab, initialNotice, onClose, onCreated, onDelete, onChanged,
 }) => {
   const [form, setForm] = useState<PersonaForm>(contratista ? pickForm(EMPTY_PERSONA, contratista) : EMPTY_PERSONA);
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(initialNotice ?? '');
-  const [tab, setTab] = useState<FichaTab>('datos');
+  const [tab, setTab] = useState<FichaTab>(initialTab ?? 'datos');
   const [editing, setEditingRaw] = useState<CuentaDraft | null>(initialCuenta ?? null);
   // Abrir una cuenta para editarla no es un cambio; proponer un estado sí.
   const [cuentaTouched, setCuentaTouched] = useState(Boolean(initialCuenta?.id && Object.keys(initialCuenta.form).length));
@@ -87,6 +90,14 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
     if (!form.nombres.trim()) {
       setTab('datos');
       setError('Los nombres son obligatorios.');
+      return;
+    }
+    const fechas = form.fechaFin && form.fechaInicio && form.fechaFin < form.fechaInicio ? 'La fecha de fin no puede ser anterior a la de inicio.'
+      : form.fechaLiquidacion && form.fechaInicio && form.fechaLiquidacion < form.fechaInicio ? 'La liquidación anticipada no puede ser anterior a la fecha de inicio.'
+      : form.fechaLiquidacion && form.fechaFin && form.fechaLiquidacion >= form.fechaFin ? 'La liquidación anticipada debe ser antes de la fecha de fin del contrato.' : '';
+    if (fechas) {
+      setTab('contratacion');
+      setError(fechas);
       return;
     }
     const data = { ...form, honorarios: form.honorarios === '' ? null : Number(form.honorarios) };
@@ -152,6 +163,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           {([
             ['datos', 'Datos personales'],
             ['contratacion', 'Proceso de contratación'],
+            ...(contratista ? [['checklist', `Checklist (${avanceChecklist(contratista)}/${CHECKLIST_CONTRATISTA.length})`]] : []),
           ] as [FichaTab, string][]).map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`whitespace-nowrap border-b-2 px-3 py-2 text-xs font-semibold ${tab === key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
           ))}
@@ -190,12 +202,22 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 <Field label="Solicitud a jurídica"><DateInput value={form.fechaSolicitudJuridica} onChange={set('fechaSolicitudJuridica')} /></Field>
                 <Field label="Recepción de contrato enviado por jurídica"><DateInput value={form.fechaRecepcionContrato} onChange={set('fechaRecepcionContrato')} /></Field>
                 <Field label="Fecha de inicio"><DateInput value={form.fechaInicio} onChange={set('fechaInicio')} /></Field>
+                <Field label="Fecha de fin del contrato"><DateInput value={form.fechaFin} onChange={set('fechaFin')} /></Field>
+                <Field label="Liquidación anticipada (si se liquida antes)"><DateInput value={form.fechaLiquidacion} onChange={set('fechaLiquidacion')} /></Field>
+                <Field label="Motivo de la liquidación anticipada">
+                  <input value={form.motivoLiquidacion} onChange={(e) => set('motivoLiquidacion')(e.target.value)} disabled={!form.fechaLiquidacion && !form.motivoLiquidacion} placeholder={form.fechaLiquidacion ? '¿Por qué se liquida antes?' : 'Primero la fecha de liquidación'} className={INPUT} />
+                </Field>
+                <PrevisionCuentas fechaInicio={form.fechaInicio} fechaFin={form.fechaFin} fechaLiquidacion={form.fechaLiquidacion} lleva={contratista ? contratista.cuentas.length : null} />
                 <Field label="Observaciones contratación" wide>
                   <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
                 </Field>
               </Section>
             </fieldset>
           </form>}
+
+          {!verCuentas && contratista && tab === 'checklist' && (
+            <ChecklistContratista contratista={contratista} canEdit={canEdit && !isSaving} onChanged={onChanged} />
+          )}
 
           {verCuentas && (
             <section className="space-y-2.5">

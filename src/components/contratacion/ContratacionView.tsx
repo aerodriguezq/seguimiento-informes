@@ -6,11 +6,12 @@ import {
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
 import {
-  Contratista, CuentaCobro, RegresoGoogle, DOCUMENTOS_OPCIONES, DOCUMENTOS_STYLE, ESTADOS_CUENTA, ESTADO_STYLE,
+  CHECKLIST_CONTRATISTA, Contratista, CuentaCobro, RegresoGoogle, DOCUMENTOS_OPCIONES, DOCUMENTOS_STYLE, ESTADOS_CUENTA, ESTADO_STYLE,
   ESTADOS_DE_DEVOLUCION, cambioDeEstado, camposFaltantes, contratacionRequest, cuentaVisible, fmtDate, fmtMoney, fmtPeriodo, fullName, normalizeText, todayIso,
 } from './contratacionShared';
 import { exportarExcel } from './contratacionExcel';
-import { ContratistaDrawer, CuentaDraft } from './ContratistaDrawer';
+import { ContratistaDrawer, CuentaDraft, FichaTab } from './ContratistaDrawer';
+import { avanceChecklist, cuentasPrevistas } from './ChecklistContratista';
 import { ImportContratacionModal } from './ImportContratacionModal';
 import { ListaDesplegable, Opcion, aOpciones } from '../common/ListaDesplegable';
 import { Dropdown, MENU_ITEM, Pendiente, PendientesBell, Seccion } from './ContratacionShell';
@@ -41,6 +42,8 @@ const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Cont
   { key: 'documentos', label: 'Documentos incompletos', seccion: 'personal', test: (c) => c.documentosCompletos !== 'Sí' },
   { key: 'contrato', label: 'En jurídica, sin contrato recibido', seccion: 'personal', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato) },
   { key: 'cedula', label: 'Personas sin cédula', seccion: 'personal', test: (c) => !c.cedula },
+  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'personal', test: (c) => !c.checklist?.arl },
+  { key: 'checklist', label: 'Checklist incompleto', seccion: 'personal', test: (c) => avanceChecklist(c) < CHECKLIST_CONTRATISTA.length },
 ];
 
 export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado, onLoaded, topBar, seccion, onSeccion }) => {
@@ -63,7 +66,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [pendiente, setPendiente] = useState('');
   const [page, setPage] = useState(1);
   const [savingId, setSavingId] = useState<string | null>(null);
-  const [drawer, setDrawer] = useState<{ id: string | null; cuenta?: CuentaDraft; notice?: string } | null>(null);
+  const [drawer, setDrawer] = useState<{ id: string | null; cuenta?: CuentaDraft; notice?: string; tab?: FichaTab } | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [generatePeriodo, setGeneratePeriodo] = useState(todayIso().slice(0, 7));
@@ -323,7 +326,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
             <span className="block font-semibold text-slate-700">Mes</span>
             <input type="month" required value={generatePeriodo} onChange={(e) => setGeneratePeriodo(e.target.value)} className="rounded-xl border border-blue-100 bg-white px-3 py-1.5 text-[13px]! text-slate-800 outline-none focus:border-blue-500" />
           </label>
-          <p className="min-w-48 flex-1 text-slate-600">Crea la cuenta "Pendiente por radicar" de ese mes para quien aún no la tenga. No toca las existentes ni a quien inicia después.</p>
+          <p className="min-w-48 flex-1 text-slate-600">Crea la cuenta "Pendiente por radicar" de ese mes para quien aún no la tenga. No toca las existentes ni a quien inicia después o terminó (o se liquidó) antes.</p>
           <button type="submit" disabled={savingId === 'generate'} className="rounded-xl bg-blue-600 px-3.5 py-2 text-[13px]! font-bold! text-white hover:bg-blue-700 disabled:opacity-50">Abrir cuentas</button>
         </form>
       )}
@@ -403,7 +406,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                   {!enCuentas ? (
                     <>
                       <th className={TH}>Celular</th><th className={`${TH} text-right`}>Honorarios</th><th className={TH}>Solicitud docs.</th><th className={TH}>Docs. completos</th>
-                      <th className={TH}>Solicitud jurídica</th><th className={TH}>Recepción contrato</th><th className={TH}>No. contrato</th><th className={TH}>Inicio</th><th className={TH}>Observaciones</th>
+                      <th className={TH}>Solicitud jurídica</th><th className={TH}>Recepción contrato</th><th className={TH}>No. contrato</th><th className={TH}>Inicio</th><th className={TH}>Checklist</th><th className={TH}>Cuentas</th><th className={TH}>Observaciones</th>
                     </>
                   ) : (
                     <>
@@ -453,6 +456,8 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           <td className={TD}>{fmtDate(c.fechaRecepcionContrato)}</td>
                           <td className={`${TD} whitespace-nowrap`}>{c.numeroContrato || '—'}</td>
                           <td className={TD}>{fmtDate(c.fechaInicio)}</td>
+                          <td className={TD}><ResumenChecklist contratista={c} onOpen={() => setDrawer({ id: c.id, tab: 'checklist' })} /></td>
+                          <td className={`${TD} whitespace-nowrap`}><ConteoCuentas contratista={c} /></td>
                           <td className={TD}><Clamp text={c.observaciones} /></td>
                         </>
                       ) : cuenta ? (
@@ -510,6 +515,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           municipios={municipios}
           seccion={seccion}
           initialCuenta={drawer.cuenta}
+          initialTab={drawer.tab}
           initialNotice={drawer.notice}
           onClose={() => setDrawer(null)}
           onCreated={(id) => setDrawer({ id, notice: 'Contratista creado.' })}
@@ -582,6 +588,33 @@ const Faltantes: React.FC<{ cuenta: CuentaCobro; onOpen: () => void }> = ({ cuen
   const total = camposFaltantes(cuenta).length;
   if (total === 0) return null;
   return <button type="button" onClick={onOpen} className="mt-1 block text-amber-700 hover:underline"><span className="text-[11px] font-semibold">{total === 1 ? 'Falta 1 dato' : `Faltan ${total} datos`}</span></button>;
+};
+
+// "2 de 7": las que lleva y las que serían según las fechas del contrato.
+const ConteoCuentas: React.FC<{ contratista: Contratista }> = ({ contratista: c }) => {
+  const previstas = cuentasPrevistas(c);
+  const lleva = c.cuentas.length;
+  if (previstas === null) return <>{lleva} {lleva === 1 ? 'cuenta' : 'cuentas'}</>;
+  return (
+    <span title={c.fechaLiquidacion ? `Liquidado antes, el ${fmtDate(c.fechaLiquidacion)}` : undefined}>
+      <span className={lleva > previstas ? 'font-semibold text-rose-700' : ''}>{lleva} de {previstas}</span>
+      {c.fechaLiquidacion && <p className="text-[10.5px] font-semibold text-amber-700">Liquidado antes</p>}
+    </span>
+  );
+};
+
+// "3/4" del checklist; al pasar el cursor, lo que falta. Abre la pestaña.
+const ResumenChecklist: React.FC<{ contratista: Contratista; onOpen: () => void }> = ({ contratista, onOpen }) => {
+  const hechos = avanceChecklist(contratista);
+  const total = CHECKLIST_CONTRATISTA.length;
+  const faltan = CHECKLIST_CONTRATISTA.filter((punto) => !contratista.checklist?.[punto.key]).map((punto) => punto.label);
+  return (
+    <button type="button" onClick={onOpen} title={faltan.length ? `Falta: ${faltan.join(', ')}` : 'Checklist completo'}
+      aria-label={`Checklist de ${fullName(contratista)}: ${hechos} de ${total}`}
+      className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px]! font-bold! ${hechos === total ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
+      {hechos}/{total}
+    </button>
+  );
 };
 
 // Cuántas veces se devolvió la cuenta y si la última ya volvió corregida.

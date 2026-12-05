@@ -1,4 +1,4 @@
-import { Contratista, CuentaCobro, cuentaVisible, fmtDate, fmtPeriodo, fullName, todayIso } from './contratacionShared';
+import { Contratista, CuentaCobro, calcularCuentas, cuentaVisible, fmtDate, fmtPeriodo, fullName, todayIso } from './contratacionShared';
 import { COLUMNS as COLUMNAS_PLANTILLA, Col, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, PlantillaLeida, leerPestana, normalizeText } from '../../../server/contratacion-plantilla';
 
 const GROUPS = {
@@ -22,10 +22,20 @@ export async function leerArchivo(buffer: ArrayBuffer): Promise<PlantillaLeida> 
 
 const toExcelDate = (iso: string) => new Date(`${iso}T00:00:00Z`);
 
-// Las opcionales de la plantilla no se exportan. Devoluciones solo se exporta:
+// Las opcionales de la plantilla no se exportan. Las de abajo solo se exportan:
 // al importar, una columna que no está en la plantilla se ignora.
 const DEVOLUCIONES = 'devoluciones';
-const COLUMNS: Col[] = [...COLUMNAS_PLANTILLA.filter((col) => !col.opcional), { header: 'Devoluciones', key: DEVOLUCIONES, group: 'cuenta', width: 60 }];
+const PREVISTAS = 'cuentasPrevistas';
+const REGISTRADAS = 'cuentasRegistradas';
+const DEL_CONTRATO: Col[] = [
+  { header: 'Fecha de fin', key: 'fechaFin', group: 'contratacion', type: 'date', width: 14 },
+  { header: 'Liquidación anticipada (fecha)', key: 'fechaLiquidacion', group: 'contratacion', type: 'date', width: 16 },
+  { header: 'Motivo de la liquidación anticipada', key: 'motivoLiquidacion', group: 'contratacion', width: 30 },
+  { header: 'Cuentas de cobro previstas', key: PREVISTAS, group: 'contratacion', width: 13 },
+  { header: 'Cuentas de cobro registradas', key: REGISTRADAS, group: 'contratacion', width: 13 },
+];
+const COLUMNS: Col[] = COLUMNAS_PLANTILLA.filter((col) => !col.opcional).flatMap((col) => (col.key === 'fechaInicio' ? [col, ...DEL_CONTRATO] : [col]));
+COLUMNS.push({ header: 'Devoluciones', key: DEVOLUCIONES, group: 'cuenta', width: 60 });
 
 // "2 devoluciones · No. 2 pendiente de corrección" y, debajo, cada una con sus fechas y motivo.
 export function resumenDevoluciones(devoluciones: CuentaCobro['devoluciones'] | undefined): string {
@@ -43,8 +53,13 @@ export function resumenDevoluciones(devoluciones: CuentaCobro['devoluciones'] | 
   return [`${devoluciones.length} ${devoluciones.length === 1 ? 'devolución' : 'devoluciones'} · ${estado}`, ...lineas].join('\n');
 }
 
-const valorDe = (fuente: Record<string, any> | null, key: string) =>
-  key === DEVOLUCIONES ? (fuente ? resumenDevoluciones(fuente.devoluciones) : null) : fuente?.[key];
+const valorDe = (fuente: Record<string, any> | null, key: string) => {
+  if (!fuente) return null;
+  if (key === DEVOLUCIONES) return resumenDevoluciones(fuente.devoluciones);
+  if (key === PREVISTAS) return calcularCuentas(fuente.fechaInicio, fuente.fechaFin, fuente.fechaLiquidacion)?.total ?? null;
+  if (key === REGISTRADAS) return fuente.cuentas?.length ?? 0;
+  return fuente[key];
+};
 
 export async function exportarExcel(contratistas: Contratista[], periodo: string, projectName: string): Promise<void> {
   const ExcelJS = (await import('exceljs')).default;
