@@ -9,7 +9,6 @@ export const CHECKLIST_CONTRATISTA = [
   { key: 'arl', label: 'Afiliación a la ARL' },
   { key: 'contratoFisico', label: 'Contrato firmado en físico' },
   { key: 'contratoDigital', label: 'Copia digital del contrato' },
-  { key: 'instructivo', label: 'Instructivo de cómo se maneja entregado' },
 ] as const;
 export type ChecklistKey = (typeof CHECKLIST_CONTRATISTA)[number]['key'];
 
