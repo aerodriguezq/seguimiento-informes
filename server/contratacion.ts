@@ -20,6 +20,7 @@ const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
+  'contratistaHistorial',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -269,6 +270,8 @@ export async function handleContratacion(
           FROM contratistas WHERE proyecto_id = ${projectId}::bigint
           RETURNING contratista_id AS id
         `) as any[];
+        const contratistaId = Number(row.id);
+        await registrarContrato(sql, autor, contratistaId, 'Contrato creado', cambiosDeContrato(null, c));
         return ok({ id: String(row.id) }, 201);
       }
       if (request.method === 'PATCH') {
@@ -290,6 +293,10 @@ export async function handleContratacion(
             observaciones = ${c.observaciones}, updated_at = NOW()
           WHERE contratista_id = ${id}
         `;
+        // Si cambiaron las fechas del contrato (prórroga, terminación
+        // anticipada...), queda en el historial con el motivo que haya escrito.
+        const cambiosContrato = cambiosDeContrato(current, c);
+        await registrarContrato(sql, autor, id, text(body.motivoCambioFechas), cambiosContrato);
         return ok({ id: String(id) });
       }
       if (request.method === 'DELETE') {
@@ -486,6 +493,14 @@ export async function handleContratacion(
       throw new HttpError(405, 'Operación no soportada.');
     }
 
+    // Historial de fechas del contrato de un contratista (prórrogas, ajustes
+    // de inicio, terminación anticipada).
+    if (kind === 'contratistaHistorial' && request.method === 'GET') {
+      const id = parseId(request.query.contratistaId, 'El contratista');
+      await assertProject(await projectOfContratista(sql, id));
+      return ok(await fetchHistorialContrato(sql, id));
+    }
+
     // Documentos de Drive de una cuenta de cobro (ver documentosDeCuenta).
     if (kind === 'contratacionDocumentos' || kind === 'contratacionArchivo') {
       const cuentaId = parseId(request.method === 'GET' ? request.query.cuentaId : data.cuentaId, 'La cuenta');
@@ -578,7 +593,7 @@ export async function handleContratacion(
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
     if (code === '42P01') {
       const mensaje = String((error as Error).message);
-      const migracion = mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
+      const migracion = mensaje.includes('contratista_historial') ? '066' : mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
     }
     if (code === '42703' && /checklist|fecha_fin|fecha_liquidacion|motivo_liquidacion/.test(String((error as Error).message))) {
@@ -1020,6 +1035,40 @@ const sincronizarObservaciones = (sql: SqlClient, cuentaId: number) => sql`
   ), ''), updated_at = NOW()
   WHERE cuenta_id = ${cuentaId}
 `;
+
+// ---------------------------------------------------------------------------
+// Historial de fechas del contrato de un contratista (prórrogas, ajustes de
+// inicio, terminación anticipada). Separado del historial de sus cuentas.
+
+const CAMPOS_HISTORIAL_CONTRATO = ['fechaInicio', 'fechaFin', 'fechaLiquidacion', 'motivoLiquidacion'] as const;
+
+// Con antes = null (contrato nuevo) quedan los datos con los que nació.
+function cambiosDeContrato(antes: any | null, despues: any): Cambio[] {
+  const valor = (x: unknown) => (x === null || x === undefined || x === '' ? null : String(x));
+  return CAMPOS_HISTORIAL_CONTRATO
+    .map((campo) => ({ campo, antes: antes ? valor(antes[campo]) : null, despues: valor(despues?.[campo]) }))
+    .filter((cambio) => cambio.antes !== cambio.despues);
+}
+
+async function registrarContrato(sql: SqlClient, autor: string | null, contratistaId: number, detalle: string, cambios: Cambio[]) {
+  if (cambios.length === 0) return;
+  await sql`
+    INSERT INTO contratista_historial (contratista_id, autor_email, detalle, cambios)
+    VALUES (${contratistaId}, ${autor}, ${detalle}, ${JSON.stringify(cambios)}::jsonb)
+  `;
+}
+
+async function fetchHistorialContrato(sql: SqlClient, contratistaId: number) {
+  const historial = (await sql`
+    SELECT h.historial_id AS id, h.detalle, h.cambios, COALESCE(NULLIF(u.nombre, ''), h.autor_email, '') AS autor,
+      TO_CHAR(h.ocurrido_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS fecha
+    FROM contratista_historial h LEFT JOIN usuarios_autorizados u ON u.email = h.autor_email
+    WHERE h.contratista_id = ${contratistaId}
+    ORDER BY h.ocurrido_en DESC, h.historial_id DESC
+    LIMIT 100
+  `) as any[];
+  return historial.map((row) => ({ ...row, id: String(row.id), cambios: Array.isArray(row.cambios) ? row.cambios : [] }));
+}
 
 async function fetchBitacora(sql: SqlClient, cuentaId: number) {
   const observaciones = (await sql`

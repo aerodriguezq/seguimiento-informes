@@ -3,6 +3,7 @@ import { CheckCircle2, Plus, Reply, Trash2, X } from 'lucide-react';
 import { CampoConSugerencias, ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { CurrencyInput } from '../common/CurrencyInput';
 import { ChecklistContratista, avanceChecklist } from './ChecklistContratista';
+import { HistorialContrato } from './HistorialContrato';
 import { PrevisionCuentas } from './PrevisionCuentas';
 import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
 import { DateInput, Field, INPUT } from './contratacionFields';
@@ -45,6 +46,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   contratista, projectId, seccion, canEdit, canDelete, cargos, municipios, initialCuenta, initialTab, initialNotice, onClose, onCreated, onDelete, onChanged,
 }) => {
   const [form, setForm] = useState<PersonaForm>(contratista ? pickForm(EMPTY_PERSONA, contratista) : EMPTY_PERSONA);
+  const [motivoCambioFechas, setMotivoCambioFechas] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState('');
@@ -104,7 +106,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
     let createdId = '';
     const saved = await run(async () => {
       if (contratista) {
-        await contratacionRequest('PATCH', {}, { kind: 'contratista', id: Number(contratista.id), data });
+        await contratacionRequest('PATCH', {}, { kind: 'contratista', id: Number(contratista.id), data, motivoCambioFechas });
       } else {
         const created = await contratacionRequest<{ id: string }>('POST', {}, { kind: 'contratista', data: { ...data, projectId: Number(projectId) } });
         createdId = created.id;
@@ -113,6 +115,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
     });
     if (!saved) return;
     setIsDirty(false);
+    setMotivoCambioFechas('');
     setNotice('Datos guardados.');
     if (createdId) onCreated(createdId);
   };
@@ -208,9 +211,24 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                   <input value={form.motivoLiquidacion} onChange={(e) => set('motivoLiquidacion')(e.target.value)} disabled={!form.fechaLiquidacion && !form.motivoLiquidacion} placeholder={form.fechaLiquidacion ? '¿Por qué se liquida antes?' : 'Primero la fecha de liquidación'} className={INPUT} />
                 </Field>
                 <PrevisionCuentas fechaInicio={form.fechaInicio} fechaFin={form.fechaFin} fechaLiquidacion={form.fechaLiquidacion} lleva={contratista ? contratista.cuentas.length : null} />
+                <Field label="Motivo de prórroga o terminación anticipada (si vas a cambiar las fechas)" wide>
+                  <textarea
+                    rows={2}
+                    value={motivoCambioFechas}
+                    onChange={(e) => { setIsDirty(true); setNotice(''); setMotivoCambioFechas(e.target.value); }}
+                    placeholder="Ej.: Otrosí No. 1, se amplía el contrato un mes más."
+                    className={INPUT}
+                  />
+                </Field>
                 <Field label="Observaciones contratación" wide>
                   <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
                 </Field>
+                {contratista && (
+                  <HistorialContrato
+                    contratistaId={contratista.id}
+                    version={[contratista.fechaInicio, contratista.fechaFin, contratista.fechaLiquidacion, contratista.motivoLiquidacion].join('|')}
+                  />
+                )}
               </Section>
             </fieldset>
           </form>}
