@@ -236,6 +236,9 @@ async function ssoGeoCampo(request: VercelRequest, response: VercelResponse) {
       if (!authorizedUser) {
         return response.status(401).json({ data: null, meta: {}, errors: ['No hay sesión de Seguimiento activa.'] });
       }
+      if ((await getModuleLevelRequest(request, sql, 'geocampo')) === 'none') {
+        return response.status(403).json({ data: null, meta: {}, errors: ['No tienes permiso para acceder a Geo-Campo.'] });
+      }
       try {
         const jwt = signGeoCampoJwt(authorizedUser.email, authorizedUser.name);
         return response.status(200).json({ data: { jwt, returnUrl }, meta: {}, errors: [] });
@@ -263,6 +266,10 @@ async function ssoGeoCampo(request: VercelRequest, response: VercelResponse) {
         state,
       });
       return response.redirect(302, url);
+    }
+
+    if ((await getModuleLevelRequest(request, sql, 'geocampo')) === 'none') {
+      return response.status(403).send('No tienes permiso para acceder a Geo-Campo.');
     }
 
     let jwt: string;

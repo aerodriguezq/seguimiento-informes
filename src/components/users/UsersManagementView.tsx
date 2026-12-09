@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { ShieldCheck, Plus, Trash2, Save, UserCog, ChevronDown, ChevronRight, ShieldAlert, Users as UsersIcon, RadioTower, Play, AlertTriangle, CheckCircle2, PauseCircle, Send, X } from 'lucide-react';
+import {
+  ShieldCheck, Plus, Trash2, Save, UserCog, ChevronDown, ChevronRight, ShieldAlert, Users as UsersIcon, RadioTower, Play, AlertTriangle, CheckCircle2,
+  PauseCircle, Send, X, MapPin, FileBarChart2, UserCheck, Settings, type LucideIcon,
+} from 'lucide-react';
 import { ListaDesplegable } from '../common/ListaDesplegable';
 import type { PermissionModule, PermissionLevel } from '../../auth/AuthContext';
 
@@ -62,18 +65,128 @@ interface UsersManagementViewProps {
 // defaultLevel: 'none' -- solo admins lo ven hasta activarlo aquí por usuario.
 const MODULES: { key: PermissionModule; label: string; defaultLevel: PermissionLevel }[] = [
   { key: 'dashboard', label: 'Dashboard', defaultLevel: 'edit' },
-  { key: 'reports', label: 'Informes', defaultLevel: 'edit' },
-  { key: 'projects', label: 'Proyectos', defaultLevel: 'edit' },
+  { key: 'reports', label: 'Ver/Radicar Informes', defaultLevel: 'edit' },
+  { key: 'projects', label: 'Cartera de Proyectos', defaultLevel: 'edit' },
   { key: 'alerts', label: 'Alertas', defaultLevel: 'edit' },
+  { key: 'seguimiento', label: 'Entregas en Campo', defaultLevel: 'edit' },
+  { key: 'peticiones', label: 'Peticiones & PQRS', defaultLevel: 'edit' },
   { key: 'lists', label: 'Listas Maestras', defaultLevel: 'edit' },
   { key: 'drive_links', label: 'Fuentes Drive', defaultLevel: 'edit' },
-  { key: 'seguimiento', label: 'Seguimiento', defaultLevel: 'edit' },
-  { key: 'peticiones', label: 'Peticiones', defaultLevel: 'edit' },
   { key: 'file_cleaner', label: 'Limpieza de Archivos', defaultLevel: 'none' },
   { key: 'contratacion', label: 'Contratación', defaultLevel: 'none' },
+  { key: 'geocampo', label: 'Geo Campo', defaultLevel: 'none' },
 ];
 
 const PERMISSION_LABEL: Record<PermissionLevel, string> = { none: 'Sin acceso', view: 'Solo ver', edit: 'Editar' };
+
+// Agrupa los módulos igual que las tarjetas de la pantalla de inicio
+// (HomeHubView): cada tarjeta es un sistema al que la persona entra, y
+// adentro tiene sus propias secciones con permiso independiente. Un módulo
+// con un solo elemento (Geo Campo, Contratación) no necesita desplegarse --
+// su selector de nivel ES el control de acceso a esa tarjeta.
+interface PermissionCard { id: string; label: string; description: string; icon: LucideIcon; iconBg: string; iconText: string; modules: PermissionModule[] }
+
+const PERMISSION_CARDS: PermissionCard[] = [
+  {
+    id: 'geocampo', label: 'Geo Campo', icon: MapPin, iconBg: 'bg-emerald-50', iconText: 'text-emerald-700',
+    description: 'Sistema externo de georreferenciación y visitas de campo.', modules: ['geocampo'],
+  },
+  {
+    id: 'informes', label: 'Informes', icon: FileBarChart2, iconBg: 'bg-teal-50', iconText: 'text-teal-700',
+    description: 'Dashboard, informes, proyectos, alertas, entregas en campo y peticiones.',
+    modules: ['dashboard', 'reports', 'projects', 'alerts', 'seguimiento', 'peticiones'],
+  },
+  {
+    id: 'contratacion', label: 'Contratación', icon: UserCheck, iconBg: 'bg-amber-50', iconText: 'text-amber-700',
+    description: 'Personal contratado y cuentas de cobro por proyecto.', modules: ['contratacion'],
+  },
+  {
+    id: 'ajustes', label: 'Ajustes', icon: Settings, iconBg: 'bg-indigo-50', iconText: 'text-indigo-700',
+    description: 'Listas maestras, fuentes de Google Drive y limpieza de archivos.',
+    modules: ['lists', 'drive_links', 'file_cleaner'],
+  },
+];
+
+const moduleLabel = (key: PermissionModule) => MODULES.find((m) => m.key === key)?.label ?? key;
+const moduleDefault = (key: PermissionModule) => MODULES.find((m) => m.key === key)?.defaultLevel ?? 'edit';
+
+const PermissionCardRow: React.FC<{
+  card: PermissionCard;
+  permissions: Partial<Record<PermissionModule, PermissionLevel>>;
+  setPermissions: React.Dispatch<React.SetStateAction<Partial<Record<PermissionModule, PermissionLevel>>>>;
+}> = ({ card, permissions, setPermissions }) => {
+  const levelOf = (key: PermissionModule) => permissions[key] ?? moduleDefault(key);
+  const setLevel = (key: PermissionModule, level: PermissionLevel) => setPermissions((prev) => ({ ...prev, [key]: level }));
+
+  if (card.modules.length === 1) {
+    const key = card.modules[0];
+    return (
+      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${card.iconBg} ${card.iconText}`}>
+            <card.icon className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-800">{card.label}</p>
+            <p className="truncate text-[10.5px] text-slate-500">{card.description}</p>
+          </div>
+        </div>
+        <ListaDesplegable
+          label={`Permiso de ${card.label}`}
+          value={levelOf(key)}
+          onChange={(v) => setLevel(key, v as PermissionLevel)}
+          opciones={(['none', 'view', 'edit'] as PermissionLevel[]).map((level) => ({ value: level, label: PERMISSION_LABEL[level] }))}
+          className="shrink-0 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] outline-none focus:border-teal-600"
+        />
+      </div>
+    );
+  }
+
+  const activa = card.modules.some((m) => levelOf(m) !== 'none');
+  const toggleActiva = (checked: boolean) => {
+    setPermissions((prev) => {
+      const next = { ...prev };
+      for (const m of card.modules) next[m] = checked ? (prev[m] && prev[m] !== 'none' ? prev[m] : 'edit') : 'none';
+      return next;
+    });
+  };
+
+  return (
+    <div className="rounded-lg border border-slate-200">
+      <div className="flex items-center justify-between gap-2 px-3 py-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${card.iconBg} ${card.iconText}`}>
+            <card.icon className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-xs font-bold text-slate-800">{card.label}</p>
+            <p className="truncate text-[10.5px] text-slate-500">{card.description}</p>
+          </div>
+        </div>
+        <label className="flex shrink-0 items-center gap-1.5 text-[11px] font-semibold text-slate-700 cursor-pointer">
+          <input type="checkbox" checked={activa} onChange={(e) => toggleActiva(e.target.checked)} className="rounded text-teal-600" />
+          Acceso habilitado
+        </label>
+      </div>
+      {activa && (
+        <div className="grid grid-cols-1 gap-1.5 border-t border-slate-100 p-2.5 sm:grid-cols-2">
+          {card.modules.map((key) => (
+            <div key={key} className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5 text-xs">
+              <span className="text-slate-700">{moduleLabel(key)}</span>
+              <ListaDesplegable
+                label={`Permiso de ${moduleLabel(key)}`}
+                value={levelOf(key)}
+                onChange={(v) => setLevel(key, v as PermissionLevel)}
+                opciones={(['none', 'view', 'edit'] as PermissionLevel[]).map((level) => ({ value: level, label: PERMISSION_LABEL[level] }))}
+                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] outline-none focus:border-teal-600"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 const UserRow: React.FC<{
   user: AuthorizedUser;
@@ -216,19 +329,11 @@ const UserRow: React.FC<{
 
           {!isAdmin && (
             <div>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Permisos por módulo</p>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {MODULES.map((m) => (
-                  <div key={m.key} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs">
-                    <span className="text-slate-700">{m.label}</span>
-                    <ListaDesplegable
-                      label={`Permiso de ${m.label}`}
-                      value={permissions[m.key] ?? m.defaultLevel}
-                      onChange={(v) => setPermissions((prev) => ({ ...prev, [m.key]: v as PermissionLevel }))}
-                      opciones={(['none', 'view', 'edit'] as PermissionLevel[]).map((level) => ({ value: level, label: PERMISSION_LABEL[level] }))}
-                      className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] outline-none focus:border-teal-600"
-                    />
-                  </div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Permisos de acceso</p>
+              <p className="text-[10.5px] text-slate-400 mb-1.5">Igual que las tarjetas de la pantalla de inicio: actívala para dar acceso y, adentro, ajusta cada sección por separado.</p>
+              <div className="space-y-2">
+                {PERMISSION_CARDS.map((card) => (
+                  <PermissionCardRow key={card.id} card={card} permissions={permissions} setPermissions={setPermissions} />
                 ))}
               </div>
             </div>

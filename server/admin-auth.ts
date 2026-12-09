@@ -19,6 +19,7 @@ const MODULE_DEFAULT_LEVEL: Record<string, 'none' | 'view' | 'edit'> = {
   file_cleaner: 'none',
   performance: 'none',
   contratacion: 'none',
+  geocampo: 'none',
 };
 
 export async function isAdminRequest(request: { headers: { cookie?: string } }, sql: SqlClient): Promise<boolean> {

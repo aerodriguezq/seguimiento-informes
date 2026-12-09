@@ -1842,6 +1842,7 @@ export default function App() {
         onEnterReports={() => setSpace('informes')}
         canOpenSettings={canViewModule('lists')}
         canOpenContratacion={canView('contratacion')}
+        canOpenGeoCampo={canView('geocampo')}
         onLogout={logout}
       />
     );
