@@ -29,7 +29,7 @@ interface ContratacionViewProps {
 }
 
 const SIN_CUENTA = 'Sin cuenta';
-const POR_PAGINA = 9;
+const POR_PAGINA = 25;
 const TH = 'whitespace-nowrap border-y border-blue-100 px-2 py-2.5 text-left text-[10px] font-bold uppercase text-[#1e3a6e]';
 const TD = 'border-b border-blue-50 px-2 py-1.5 align-middle text-[12px] text-[#1b2f57]';
 
