@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, MessageSquarePlus, Trash2 } from 'lucide-react';
-import { CHECKLIST_CONTRATISTA, contratacionRequest, fmtDate } from './contratacionShared';
+import { DOCUMENTOS_CONTRATACION, contratacionRequest, fmtDate } from './contratacionShared';
 
 interface DocumentoObservado { key: string; label: string; nota: string }
 
@@ -135,7 +135,7 @@ const NuevaObservacionForm: React.FC<NuevaObservacionFormProps> = ({ onCreada, o
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
 
-  const marcados = CHECKLIST_CONTRATISTA.filter((punto) => punto.key in notas);
+  const marcados = DOCUMENTOS_CONTRATACION.filter((punto) => punto.key in notas);
   const alternar = (key: string, label: string) => {
     setNotas((prev) => {
       const next = { ...prev };
@@ -174,8 +174,8 @@ const NuevaObservacionForm: React.FC<NuevaObservacionFormProps> = ({ onCreada, o
       />
       <div>
         <p className="text-[11px] font-semibold text-slate-600">Documentos a los que se refiere (opcional)</p>
-        <ul className="mt-1 space-y-1">
-          {CHECKLIST_CONTRATISTA.map((punto) => (
+        <ul className="mt-1 max-h-48 space-y-1 overflow-y-auto pr-1">
+          {DOCUMENTOS_CONTRATACION.map((punto) => (
             <li key={punto.key}>
               <label className="flex items-start gap-2 text-xs text-slate-700">
                 <input type="checkbox" checked={punto.key in notas} disabled={enviando} onChange={() => alternar(punto.key, punto.label)} className="mt-0.5 h-3.5 w-3.5 accent-amber-600" />

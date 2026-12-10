@@ -2,9 +2,9 @@
 // viven en server/contratacion-plantilla.ts.
 
 export {
-  CAMPO_CUENTA_LABEL, CHECKLIST_CONTRATISTA, DOCUMENTOS_OPCIONES, calcularCuentas, ESTADOS_CUENTA, camposFaltantes, camposRequeridos, normalizeText,
+  CAMPO_CUENTA_LABEL, CHECKLIST_CONTRATISTA, DOCUMENTOS_CONTRATACION, DOCUMENTOS_OPCIONES, calcularCuentas, ESTADOS_CUENTA, camposFaltantes, camposRequeridos, normalizeText,
 } from '../../../server/contratacion-plantilla';
-export type { CalculoCuentas, CampoCuenta, ChecklistKey } from '../../../server/contratacion-plantilla';
+export type { CalculoCuentas, CampoCuenta, ChecklistKey, DocumentoContratacionKey } from '../../../server/contratacion-plantilla';
 import type { ChecklistKey } from '../../../server/contratacion-plantilla';
 
 // Un punto marcado del checklist: quién (correo y nombre) y cuándo.

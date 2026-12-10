@@ -12,6 +12,35 @@ export const CHECKLIST_CONTRATISTA = [
 ] as const;
 export type ChecklistKey = (typeof CHECKLIST_CONTRATISTA)[number]['key'];
 
+// Documentos del expediente de contratación de cada persona. Es la lista
+// que se puede marcar al registrar una observación (ver contratista_observaciones),
+// cada uno con su propia nota -- no se marca aquí si ya se entregó o no, eso
+// lo dice la observación.
+export const DOCUMENTOS_CONTRATACION = [
+  { key: 'cedula', label: 'Fotocopia de la cédula' },
+  { key: 'hojaVida', label: 'Hoja de vida' },
+  { key: 'soportesAcademicos', label: 'Soportes académicos' },
+  { key: 'tarjetaProfesional', label: 'Tarjeta profesional' },
+  { key: 'soportesLaborales', label: 'Soportes laborales' },
+  { key: 'rut', label: 'RUT actualizado' },
+  { key: 'certProcuraduria', label: 'Certificado de Procuraduría' },
+  { key: 'certContraloria', label: 'Certificado de Contraloría' },
+  { key: 'certAntecedentesPolicia', label: 'Certificado de antecedentes judiciales (Policía)' },
+  { key: 'certMedidasCorrectivas', label: 'Certificado de medidas correctivas' },
+  { key: 'certRedam', label: 'Certificado REDAM' },
+  { key: 'certBancaria', label: 'Certificación bancaria' },
+  { key: 'certPension', label: 'Certificado de afiliación a pensión' },
+  { key: 'certSalud', label: 'Certificado de afiliación a salud' },
+  { key: 'certArl', label: 'Certificado de afiliación a ARL' },
+  { key: 'libretaMilitar', label: 'Libreta militar' },
+  { key: 'examenMedico', label: 'Examen médico preocupacional (6 meses)' },
+  { key: 'acuerdoConfidencialidad', label: 'Acuerdo de confidencialidad' },
+  { key: 'autorizacionDatos', label: 'Formato de autorización de datos' },
+  { key: 'formatoAnticorrupcion', label: 'Formato anticorrupción y declaración de inhabilidades e incompatibilidades' },
+  { key: 'declaracionJuramentada', label: 'Declaración juramentada' },
+] as const;
+export type DocumentoContratacionKey = (typeof DOCUMENTOS_CONTRATACION)[number]['key'];
+
 // Cuántas cuentas de cobro debe tener una persona: una por mes calendario,
 // desde el mes de inicio hasta el de fin. Si el contrato se liquida antes, se
 // cuenta hasta el mes de la liquidación. El primer y el último mes pueden ser
