@@ -281,6 +281,10 @@ export async function handleContratacion(
           RETURNING contratista_id AS id
         `) as any[];
         const contratistaId = Number(row.id);
+        // Si la creación trajo una observación de texto libre, queda como la
+        // primera de su lista (de ahí en más, las observaciones van por
+        // contratistaObservacion).
+        if (c.observaciones) await sql`INSERT INTO contratista_observaciones (contratista_id, texto, autor_email) VALUES (${contratistaId}, ${c.observaciones}, ${autor})`;
         await registrarContrato(sql, autor, contratistaId, 'Contrato creado', cambiosDeContrato(null, c));
         return ok({ id: String(row.id) }, 201);
       }
@@ -288,9 +292,10 @@ export async function handleContratacion(
         const id = parseId(body.id, 'El contratista');
         const projectId = await projectOfContratista(sql, id);
         await assertProject(projectId);
-        // Cambios parciales: lo que no viene en data conserva su valor.
+        // Cambios parciales: lo que no viene en data conserva su valor. Las
+        // observaciones van por contratistaObservacion: aquí no se tocan.
         const [current] = await fetchContratistas(sql, projectId, id);
-        const c = parseContratista({ ...current, ...data });
+        const c = parseContratista({ ...current, ...data, observaciones: current.observaciones });
         validarFechasContrato(c);
         await assertContratoLibre(sql, projectId, c.numeroContrato, id);
         await sql`
@@ -536,6 +541,7 @@ export async function handleContratacion(
         const contratistaId = Number(row.contratistaId);
         await assertProject(await projectOfContratista(sql, contratistaId));
         await sql`DELETE FROM contratista_observaciones WHERE observacion_id = ${id}`;
+        await sincronizarObservacionesContrato(sql, contratistaId);
         return ok(await fetchObservacionesContrato(sql, contratistaId));
       }
       if (request.method === 'GET') {
@@ -554,6 +560,7 @@ export async function handleContratacion(
           INSERT INTO contratista_observaciones (contratista_id, texto, documentos, autor_email)
           VALUES (${contratistaId}, ${texto}, ${JSON.stringify(documentos)}::jsonb, ${autor})
         `;
+        await sincronizarObservacionesContrato(sql, contratistaId);
         return ok(await fetchObservacionesContrato(sql, contratistaId), 201);
       }
       if (request.method === 'PATCH') {
@@ -570,6 +577,7 @@ export async function handleContratacion(
           SET subsanacion_texto = ${subsanacion}, subsanacion_autor_email = ${autor}, subsanada_en = NOW()
           WHERE observacion_id = ${id}
         `;
+        await sincronizarObservacionesContrato(sql, contratistaId);
         return ok(await fetchObservacionesContrato(sql, contratistaId));
       }
       throw new HttpError(405, 'Operación no soportada.');
@@ -1166,6 +1174,20 @@ async function fetchObservacionesContrato(sql: SqlClient, contratistaId: number)
   `) as any[];
   return observaciones.map((row) => ({ ...row, id: String(row.id), documentos: Array.isArray(row.documentos) ? row.documentos : [] }));
 }
+
+// contratistas.observaciones = todas las observaciones unidas, una por línea
+// (con su subsanación si ya la tiene) -- la columna de la tabla y de la
+// plantilla de Excel. Igual que sincronizarObservaciones para cuentas_cobro.
+const sincronizarObservacionesContrato = (sql: SqlClient, contratistaId: number) => sql`
+  UPDATE contratistas SET observaciones = COALESCE((
+    SELECT string_agg(
+      CASE WHEN subsanada_en IS NULL THEN texto ELSE texto || ' — Subsanada: ' || subsanacion_texto END,
+      chr(10) ORDER BY creada_en, observacion_id
+    )
+    FROM contratista_observaciones WHERE contratista_id = ${contratistaId}
+  ), ''), updated_at = NOW()
+  WHERE contratista_id = ${contratistaId}
+`;
 
 async function fetchBitacora(sql: SqlClient, cuentaId: number) {
   const observaciones = (await sql`

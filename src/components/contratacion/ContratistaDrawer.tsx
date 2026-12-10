@@ -14,7 +14,7 @@ import { CHECKLIST_CONTRATISTA, Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, c
 const EMPTY_PERSONA = {
   nombres: '', apellidos: '', cedula: '', celular: '', celular2: '', cargo: '', municipio: '', honorarios: '',
   fechaSolicitudDocumentos: '', documentosCompletos: 'Pendiente', fechaSolicitudJuridica: '', fechaRecepcionContrato: '',
-  numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '', observaciones: '',
+  numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '',
 };
 type PersonaForm = typeof EMPTY_PERSONA;
 
@@ -220,9 +220,6 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     placeholder="Ej.: Otrosí No. 1, se amplía el contrato un mes más."
                     className={INPUT}
                   />
-                </Field>
-                <Field label="Observaciones contratación" wide>
-                  <textarea rows={2} value={form.observaciones} onChange={(e) => set('observaciones')(e.target.value)} className={INPUT} />
                 </Field>
                 {contratista && (
                   <HistorialContrato
