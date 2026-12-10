@@ -4,6 +4,7 @@ import { CampoConSugerencias, ListaDesplegable, aOpciones } from '../common/List
 import { CurrencyInput } from '../common/CurrencyInput';
 import { ChecklistContratista, avanceChecklist } from './ChecklistContratista';
 import { HistorialContrato } from './HistorialContrato';
+import { ObservacionesContratista } from './ObservacionesContratista';
 import { PrevisionCuentas } from './PrevisionCuentas';
 import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
 import { DateInput, Field, INPUT } from './contratacionFields';
@@ -227,6 +228,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                   <HistorialContrato
                     contratistaId={contratista.id}
                     version={[contratista.fechaInicio, contratista.fechaFin, contratista.fechaLiquidacion, contratista.motivoLiquidacion].join('|')}
+                    canDelete={canDelete}
                   />
                 )}
               </Section>
@@ -234,7 +236,10 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           </form>}
 
           {!verCuentas && contratista && tab === 'checklist' && (
-            <ChecklistContratista contratista={contratista} canEdit={canEdit && !isSaving} onChanged={onChanged} />
+            <>
+              <ChecklistContratista contratista={contratista} canEdit={canEdit && !isSaving} onChanged={onChanged} />
+              <ObservacionesContratista contratistaId={contratista.id} canEdit={canEdit && !isSaving} canDelete={canDelete} />
+            </>
           )}
 
           {verCuentas && (

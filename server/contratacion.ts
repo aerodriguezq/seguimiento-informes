@@ -20,7 +20,7 @@ const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
-  'contratistaHistorial',
+  'contratistaHistorial', 'contratistaObservacion',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -100,6 +100,16 @@ function parseContratista(data: any) {
     motivoLiquidacion: text(data?.motivoLiquidacion),
     observaciones: text(data?.observaciones),
   };
+}
+
+// Puntos del checklist de documentos que señala una observación, cada uno
+// con su propia nota (label se guarda tal cual venga, para que el historial
+// no cambie de texto si algún día se edita la etiqueta del checklist).
+function parseDocumentosObservados(value: unknown): { key: string; label: string; nota: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item: any) => ({ key: text(item?.key), label: text(item?.label), nota: text(item?.nota) }))
+    .filter((item) => item.key);
 }
 
 // Fin después del inicio; la liquidación anticipada, entre los dos.
@@ -494,11 +504,75 @@ export async function handleContratacion(
     }
 
     // Historial de fechas del contrato de un contratista (prórrogas, ajustes
-    // de inicio, terminación anticipada).
-    if (kind === 'contratistaHistorial' && request.method === 'GET') {
-      const id = parseId(request.query.contratistaId, 'El contratista');
-      await assertProject(await projectOfContratista(sql, id));
-      return ok(await fetchHistorialContrato(sql, id));
+    // de inicio, terminación anticipada). Eliminar una entrada ya exige
+    // administrador por el chequeo de DELETE más arriba en este handler.
+    if (kind === 'contratistaHistorial') {
+      if (request.method === 'GET') {
+        const id = parseId(request.query.contratistaId, 'El contratista');
+        await assertProject(await projectOfContratista(sql, id));
+        return ok(await fetchHistorialContrato(sql, id));
+      }
+      if (request.method === 'DELETE') {
+        const id = parseId(request.query.id, 'La entrada del historial');
+        const [row] = (await sql`SELECT contratista_id AS "contratistaId" FROM contratista_historial WHERE historial_id = ${id}`) as any[];
+        if (!row) throw new HttpError(404, 'Esa entrada ya no existe.');
+        const contratistaId = Number(row.contratistaId);
+        await assertProject(await projectOfContratista(sql, contratistaId));
+        await sql`DELETE FROM contratista_historial WHERE historial_id = ${id}`;
+        return ok(await fetchHistorialContrato(sql, contratistaId));
+      }
+      throw new HttpError(405, 'Operación no soportada.');
+    }
+
+    // Observaciones sobre el proceso de contratación de la persona, cada una
+    // con su subsanación (una por observación) y, si aplica, los puntos del
+    // checklist de documentos a los que se refiere, con su propia nota.
+    // Eliminar una exige administrador (mismo chequeo de DELETE).
+    if (kind === 'contratistaObservacion') {
+      if (request.method === 'DELETE') {
+        const id = parseId(request.query.id, 'La observación');
+        const [row] = (await sql`SELECT contratista_id AS "contratistaId" FROM contratista_observaciones WHERE observacion_id = ${id}`) as any[];
+        if (!row) throw new HttpError(404, 'Esa observación ya no existe.');
+        const contratistaId = Number(row.contratistaId);
+        await assertProject(await projectOfContratista(sql, contratistaId));
+        await sql`DELETE FROM contratista_observaciones WHERE observacion_id = ${id}`;
+        return ok(await fetchObservacionesContrato(sql, contratistaId));
+      }
+      if (request.method === 'GET') {
+        const id = parseId(request.query.contratistaId, 'El contratista');
+        await assertProject(await projectOfContratista(sql, id));
+        return ok(await fetchObservacionesContrato(sql, id));
+      }
+      if (request.method === 'POST') {
+        const contratistaId = parseId(data.contratistaId, 'El contratista');
+        await assertProject(await projectOfContratista(sql, contratistaId));
+        const texto = text(data.texto);
+        if (!texto) throw new HttpError(400, 'Escribe la observación.');
+        if (texto.length > 2000) throw new HttpError(400, 'La observación no puede pasar de 2.000 caracteres.');
+        const documentos = parseDocumentosObservados(data.documentos);
+        await sql`
+          INSERT INTO contratista_observaciones (contratista_id, texto, documentos, autor_email)
+          VALUES (${contratistaId}, ${texto}, ${JSON.stringify(documentos)}::jsonb, ${autor})
+        `;
+        return ok(await fetchObservacionesContrato(sql, contratistaId), 201);
+      }
+      if (request.method === 'PATCH') {
+        const id = parseId(data.observacionId, 'La observación');
+        const [row] = (await sql`SELECT contratista_id AS "contratistaId" FROM contratista_observaciones WHERE observacion_id = ${id}`) as any[];
+        if (!row) throw new HttpError(404, 'Esa observación ya no existe.');
+        const contratistaId = Number(row.contratistaId);
+        await assertProject(await projectOfContratista(sql, contratistaId));
+        const subsanacion = text(data.subsanacion);
+        if (!subsanacion) throw new HttpError(400, 'Escribe la subsanación.');
+        if (subsanacion.length > 2000) throw new HttpError(400, 'La subsanación no puede pasar de 2.000 caracteres.');
+        await sql`
+          UPDATE contratista_observaciones
+          SET subsanacion_texto = ${subsanacion}, subsanacion_autor_email = ${autor}, subsanada_en = NOW()
+          WHERE observacion_id = ${id}
+        `;
+        return ok(await fetchObservacionesContrato(sql, contratistaId));
+      }
+      throw new HttpError(405, 'Operación no soportada.');
     }
 
     // Documentos de Drive de una cuenta de cobro (ver documentosDeCuenta).
@@ -593,7 +667,7 @@ export async function handleContratacion(
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
     if (code === '42P01') {
       const mensaje = String((error as Error).message);
-      const migracion = mensaje.includes('contratista_historial') ? '066' : mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
+      const migracion = mensaje.includes('contratista_observaciones') ? '068' : mensaje.includes('contratista_historial') ? '066' : mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
     }
     if (code === '42703' && /checklist|fecha_fin|fecha_liquidacion|motivo_liquidacion/.test(String((error as Error).message))) {
@@ -1068,6 +1142,29 @@ async function fetchHistorialContrato(sql: SqlClient, contratistaId: number) {
     LIMIT 100
   `) as any[];
   return historial.map((row) => ({ ...row, id: String(row.id), cambios: Array.isArray(row.cambios) ? row.cambios : [] }));
+}
+
+// ---------------------------------------------------------------------------
+// Observaciones sobre el proceso de contratación de una persona, con su
+// subsanación (una por observación) y los puntos del checklist de
+// documentos señalados, cada uno con su nota. Separado de las observaciones
+// de las cuentas de cobro (cuenta_cobro_observaciones).
+
+async function fetchObservacionesContrato(sql: SqlClient, contratistaId: number) {
+  const observaciones = (await sql`
+    SELECT o.observacion_id AS id, o.texto, o.documentos, COALESCE(NULLIF(u.nombre, ''), o.autor_email, '') AS autor,
+      TO_CHAR(o.creada_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS fecha,
+      o.subsanacion_texto AS "subsanacionTexto",
+      COALESCE(NULLIF(su.nombre, ''), o.subsanacion_autor_email, '') AS "subsanacionAutor",
+      TO_CHAR(o.subsanada_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS "subsanadaEn"
+    FROM contratista_observaciones o
+    LEFT JOIN usuarios_autorizados u ON u.email = o.autor_email
+    LEFT JOIN usuarios_autorizados su ON su.email = o.subsanacion_autor_email
+    WHERE o.contratista_id = ${contratistaId}
+    ORDER BY o.creada_en DESC, o.observacion_id DESC
+    LIMIT 200
+  `) as any[];
+  return observaciones.map((row) => ({ ...row, id: String(row.id), documentos: Array.isArray(row.documentos) ? row.documentos : [] }));
 }
 
 async function fetchBitacora(sql: SqlClient, cuentaId: number) {
