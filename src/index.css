@@ -82,6 +82,29 @@ textarea:focus-visible {
 	}
 }
 
+/* Tablas anchas (más columnas de las que caben en pantalla): el scroll
+   horizontal ya funcionaba, pero con las barras de scroll "solo al mover"
+   de Mac no se notaba que había más columnas a la derecha -- se veía
+   cortado. Con una barra propia (delgada, pero siempre visible mientras
+   sobre contenido) queda claro que se puede seguir corriendo. */
+.scroll-shadow-x {
+	scrollbar-width: thin;
+	scrollbar-color: #93c5fd #eff5ff;
+}
+.scroll-shadow-x::-webkit-scrollbar {
+	height: 10px;
+}
+.scroll-shadow-x::-webkit-scrollbar-track {
+	background: #eff5ff;
+}
+.scroll-shadow-x::-webkit-scrollbar-thumb {
+	background: #93c5fd;
+	border-radius: 9999px;
+}
+.scroll-shadow-x::-webkit-scrollbar-thumb:hover {
+	background: #60a5fa;
+}
+
 /* Impresión de Seguimiento: aísla la tarjeta de cronograma (sin importar
    dónde esté montada — página dedicada o Detalle de Proyecto) y escala la
    línea de tiempo (posicionada en px absolutos) para que quepa en el ancho

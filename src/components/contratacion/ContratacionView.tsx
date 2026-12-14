@@ -396,7 +396,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
         )}
 
         {visible.length > 0 && (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto scroll-shadow-x">
             <table className="w-full border-separate border-spacing-0">
               <thead className="bg-[#eff5ff]">
                 <tr>
