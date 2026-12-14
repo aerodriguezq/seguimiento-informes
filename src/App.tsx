@@ -224,11 +224,21 @@ export default function App() {
     if (mod === 'dashboard' || mod === 'new_report' || mod === 'project_detail') {
       return mod === 'new_report' ? canView('reports') : mod === 'project_detail' ? canView('projects') : true;
     }
-    // El panel de Configuración se ve si hay acceso a Listas Maestras --
-    // mismo criterio que ya usaba la tarjeta "Configuración" del hub.
-    if (mod === 'config_home') return canView('lists');
+    // El panel de Configuración se ve si hay acceso a alguna de sus
+    // secciones -- mismo criterio que la tarjeta "Ajustes" del hub y de
+    // Usuarios Autorizados (PERMISSION_CARDS).
+    if (mod === 'config_home') return AJUSTES_MODULES.some((m) => canView(m));
     return canView(mod as any);
   };
+
+  // Mismo agrupamiento que las tarjetas del hub de inicio (HomeHubView) y de
+  // Usuarios Autorizados (PERMISSION_CARDS): una tarjeta se puede abrir si
+  // hay acceso a cualquiera de sus secciones -- si no hay a ninguna, ni la
+  // tarjeta ni su espacio se pueden tocar.
+  const INFORMES_MODULES = ['dashboard', 'reports', 'projects', 'alerts', 'seguimiento', 'peticiones'] as const;
+  const AJUSTES_MODULES = ['lists', 'drive_links', 'file_cleaner'] as const;
+  const canOpenInformes = INFORMES_MODULES.some((m) => canView(m));
+  const canOpenSettings = AJUSTES_MODULES.some((m) => canView(m));
 
   // Cartera de Proyectos (listado completo) quedó restringida a admins; a los
   // demás usuarios el botón de "volver" los manda al Dashboard en su lugar.
@@ -1840,7 +1850,8 @@ export default function App() {
     return (
       <HomeHubView
         onEnterReports={() => setSpace('informes')}
-        canOpenSettings={canViewModule('lists')}
+        canOpenInformes={canOpenInformes}
+        canOpenSettings={canOpenSettings}
         canOpenContratacion={canView('contratacion')}
         canOpenGeoCampo={canView('geocampo')}
         onLogout={logout}

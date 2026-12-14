@@ -18,6 +18,10 @@ const CONTRATACION_URL = '/contratacion';
 
 interface HomeHubViewProps {
   onEnterReports: () => void;
+  // Sin acceso a ninguna de sus secciones (Dashboard, Informes, Proyectos,
+  // Alertas, Entregas en Campo, Peticiones), la tarjeta ni se muestra --
+  // igual que ya pasa con Geo Campo y Contratación.
+  canOpenInformes: boolean;
   canOpenSettings: boolean;
   // Maneja datos personales: sin el permiso, la tarjeta ni se muestra.
   canOpenContratacion: boolean;
@@ -35,9 +39,11 @@ interface HomeHubViewProps {
 // Informes y la de GeoCampo), "Geo-Campo" a su sistema externo. Para volver
 // a esta pantalla: desde Informes o Configuración, el botón "Inicio"; desde
 // GeoCampo, su propio botón "Inicio".
-export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpenSettings, canOpenContratacion, canOpenGeoCampo, onLogout }) => {
+export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpenInformes, canOpenSettings, canOpenContratacion, canOpenGeoCampo, onLogout }) => {
   const { user } = useAuth();
-  const visibleCards = 2 + (canOpenContratacion ? 1 : 0) + (canOpenGeoCampo ? 1 : 0); // Informes y Configuración siempre están.
+  // Configuración siempre ocupa un lugar (habilitada o no, muestra por qué);
+  // las demás, sin el permiso, ni aparecen.
+  const visibleCards = (canOpenInformes ? 1 : 0) + 1 + (canOpenContratacion ? 1 : 0) + (canOpenGeoCampo ? 1 : 0);
   const gridCols = visibleCards >= 4 ? 'max-w-6xl sm:grid-cols-2 lg:grid-cols-4' : visibleCards === 3 ? 'max-w-5xl sm:grid-cols-3' : 'max-w-3xl sm:grid-cols-2';
 
   return (
@@ -80,20 +86,22 @@ export const HomeHubView: React.FC<HomeHubViewProps> = ({ onEnterReports, canOpe
             </a>
           )}
 
-          <button
-            type="button"
-            onClick={onEnterReports}
-            className="group text-left bg-white rounded-2xl border border-slate-200 p-6 hover:border-teal-400 hover:shadow-lg transition-all flex flex-col"
-          >
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-700 group-hover:bg-teal-100">
-              <FileBarChart2 className="h-6 w-6" />
-            </div>
-            <h3 className="mt-4 text-base font-bold text-slate-900">Informes</h3>
-            <p className="mt-1 text-xs text-slate-500 flex-1">Seguimiento de informes, alertas y proyectos.</p>
-            <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
-              Entrar <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </button>
+          {canOpenInformes && (
+            <button
+              type="button"
+              onClick={onEnterReports}
+              className="group text-left bg-white rounded-2xl border border-slate-200 p-6 hover:border-teal-400 hover:shadow-lg transition-all flex flex-col"
+            >
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-teal-50 text-teal-700 group-hover:bg-teal-100">
+                <FileBarChart2 className="h-6 w-6" />
+              </div>
+              <h3 className="mt-4 text-base font-bold text-slate-900">Informes</h3>
+              <p className="mt-1 text-xs text-slate-500 flex-1">Seguimiento de informes, alertas y proyectos.</p>
+              <span className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
+                Entrar <ArrowRight className="h-3.5 w-3.5" />
+              </span>
+            </button>
+          )}
 
           {canOpenContratacion && (
             <a
