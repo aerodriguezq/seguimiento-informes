@@ -9,6 +9,7 @@ import { DateInput, Field, INPUT } from './contratacionFields';
 import { DocumentosCuenta } from './DocumentosCuenta';
 import { BitacoraCuenta } from './BitacoraCuenta';
 import { DevolucionesCuenta } from './DevolucionesCuenta';
+import { ObservacionesCuenta } from './ObservacionesCuenta';
 
 export const EMPTY_CUENTA = {
   periodo: '', estado: 'Pendiente por radicar', fechaRecepcion: '', fechaDevolucion: '', motivoDevolucion: '',
@@ -181,6 +182,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
       </div>
       <DevolucionesCuenta cuenta={cuenta} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
       <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
+      <ObservacionesCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
       <BitacoraCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} />
     </article>
   );
@@ -291,6 +293,7 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardad
       {guardada && (
         <>
           <DocumentosCuenta cuentaId={guardada.id} mes={mes} canEdit={!isSaving} />
+          <ObservacionesCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} canEdit={!isSaving} canDelete={canDelete && !isSaving} onChanged={onChanged ?? (async () => {})} />
           <BitacoraCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} />
         </>
       )}
