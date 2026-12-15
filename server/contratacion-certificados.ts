@@ -1,3 +1,5 @@
+import JSZip from 'jszip';
+
 // Descarga automática del certificado de aportes a seguridad social de un
 // contratista, desde ACH SOI -- el único de los tres operadores de PILA que
 // se puede consultar sin intervención humana:
@@ -162,8 +164,28 @@ export async function descargarCertificadoSOI(d: DatosCertificado): Promise<Cert
   }
 
   const tipoRespuesta = postResponse.headers.get('content-type') ?? '';
+  const disposicion = postResponse.headers.get('content-disposition') ?? '';
+  const buffer = Buffer.from(await postResponse.arrayBuffer());
+
   if (tipoRespuesta.includes('application/pdf')) {
-    return { contenido: Buffer.from(await postResponse.arrayBuffer()), nombreArchivo: nombreArchivo(d) };
+    return { contenido: buffer, nombreArchivo: nombreArchivo(d) };
   }
+
+  // Probado en vivo el 2026-12-15: el sitio a veces entrega el certificado
+  // dentro de un .zip (Content-Disposition: ...CertificadoAportes...zip,
+  // content-type application/octet-stream) en vez del PDF directo -- antes
+  // de este cambio eso se reportaba (mal) como "no se encontró certificado".
+  if (/\.zip"?\s*$/i.test(disposicion) || buffer.subarray(0, 2).toString('latin1') === 'PK') {
+    try {
+      const zip = await JSZip.loadAsync(buffer);
+      const archivoPdf = Object.values(zip.files).find((f) => !f.dir && f.name.toLowerCase().endsWith('.pdf'));
+      if (archivoPdf) {
+        return { contenido: Buffer.from(await archivoPdf.async('nodebuffer')), nombreArchivo: nombreArchivo(d) };
+      }
+    } catch {
+      // si el zip no se puede leer, cae al error genérico de abajo
+    }
+  }
+
   throw new CertificadoError('ACH SOI no encontró un certificado con esos datos para ese período (documento, EPS o mes/año).', SOI_URL);
 }
