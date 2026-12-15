@@ -12,6 +12,22 @@
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36';
 
+// Probado en vivo: estos portales a veces tardan en conectar (sobre todo
+// Aportes en Línea, detrás de un CDN que de a ratos no responde a tiempo) --
+// un segundo intento resuelve la mayoría de esos casos sin molestar a la
+// persona con un error que, al reintentar a mano, sí funciona.
+async function fetchConReintento(url: string, init: RequestInit, intentos = 2): Promise<Response> {
+  let ultimoError: unknown;
+  for (let i = 0; i < intentos; i++) {
+    try {
+      return await fetch(url, init);
+    } catch (error) {
+      ultimoError = error;
+    }
+  }
+  throw ultimoError;
+}
+
 export class CertificadoError extends Error {
   constructor(message: string, public enlaceManual: string) {
     super(message);
@@ -90,7 +106,7 @@ const SOI_TIPOS_DOCUMENTO: Record<string, string> = {
 export async function descargarCertificadoSOI(d: DatosCertificado): Promise<CertificadoDescargado> {
   let getResponse: Response;
   try {
-    getResponse = await fetch(SOI_URL, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
+    getResponse = await fetchConReintento(SOI_URL, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
   } catch {
     throw new CertificadoError('ACH SOI no respondió. Inténtalo de nuevo o ábrelo manualmente.', SOI_URL);
   }
@@ -106,8 +122,14 @@ export async function descargarCertificadoSOI(d: DatosCertificado): Promise<Cert
   const epsCod = buscarOpcion(epsOpciones, d.eps);
   if (!epsCod) throw new CertificadoError(`No se encontró la EPS "${d.eps}" en ACH SOI -- revisa cómo está escrita o consúltalo a mano.`, SOI_URL);
 
+  // El formulario es uno solo para las tres consultas de la página (Planillas,
+  // ARL, Certificado): aunque se pida "descargarSoporte" (Certificado), el
+  // servidor igual exige numeroDocumento/tipoDocumento del panel de
+  // Planillas (error PRE-00235/PRE-00236 si quedan vacíos) -- se mandan con
+  // los mismos datos de la persona.
   const cuerpo = new URLSearchParams({
-    numeroDocumento: '',
+    numeroDocumento: d.numeroDocumento,
+    tipoDocumento: tipoDocumentoCod,
     numeroPlanilla: '',
     csrfPreventionSalt: 'null',
     numeroPlanillaSP: '',
@@ -121,7 +143,7 @@ export async function descargarCertificadoSOI(d: DatosCertificado): Promise<Cert
 
   let postResponse: Response;
   try {
-    postResponse = await fetch(`${SOI_URL}?descargarSoporte=descargarSoporte`, {
+    postResponse = await fetchConReintento(`${SOI_URL}?descargarSoporte=descargarSoporte`, {
       method: 'POST',
       headers: { 'User-Agent': UA, 'Content-Type': 'application/x-www-form-urlencoded', Cookie: sesion },
       body: cuerpo.toString(),
@@ -139,11 +161,15 @@ export async function descargarCertificadoSOI(d: DatosCertificado): Promise<Cert
 }
 
 // ---------------------------------------------------------------------------
-// Aportes en Línea: formulario clásico de ASP.NET WebForms (con "viewstate").
-// A diferencia de SOI, no se probó con datos reales -- el EPS se escribe en
-// un campo de autocompletar (sin un código oculto visible en el HTML, así
-// que se manda el texto tal cual) y el sitio respondió lento/errático en
-// las pruebas. Si falla, se ofrece el enlace manual.
+// Aportes en Línea: formulario de ASP.NET WebForms (con "viewstate"). Probado
+// con datos reales el 2026-12-15: la conexión y el envío sí funcionan (con
+// reintento -- el sitio es lento/errático), pero el POST solo devuelve de
+// vuelta la página en blanco, sin el PDF ni un mensaje de error en el HTML
+// -- la validación de ese formulario se ve por JS (hay una clase
+// "validacion-modal-item", típica de un modal que no aparece en el HTML
+// crudo), así que probablemente haga falta un endpoint AJAX propio en vez
+// de este POST clásico. Queda como mejor esfuerzo: si no trae el PDF, se
+// ofrece el enlace manual en vez de fallar en seco.
 
 const APL_URL = 'https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx';
 
@@ -173,7 +199,7 @@ export async function descargarCertificadoAportesEnLinea(d: DatosCertificado): P
   }
   let getResponse: Response;
   try {
-    getResponse = await fetch(APL_URL, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
+    getResponse = await fetchConReintento(APL_URL, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
   } catch {
     throw new CertificadoError('Aportes en Línea no respondió. Inténtalo de nuevo o ábrelo manualmente.', APL_URL);
   }
@@ -207,7 +233,7 @@ export async function descargarCertificadoAportesEnLinea(d: DatosCertificado): P
 
   let postResponse: Response;
   try {
-    postResponse = await fetch(APL_URL, {
+    postResponse = await fetchConReintento(APL_URL, {
       method: 'POST',
       headers: {
         'User-Agent': UA,
