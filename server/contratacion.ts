@@ -598,8 +598,14 @@ export async function handleContratacion(
       const [contratista] = await fetchContratistas(sql, await projectOfContratista(sql, contratistaId), contratistaId);
       await assertProject(Number(contratista.projectId));
       const portal = text(request.query.portal);
-      const mes = parseId(request.query.mes, 'El mes');
-      const anio = parseId(request.query.anio, 'El año');
+      // DIAGNÓSTICO TEMPORAL: si mes/año llegan mal, el propio mensaje dice
+      // qué recibió el servidor -- para cazar un caso que no se pudo
+      // reproducir en pruebas locales. Quitar junto con este comentario una
+      // vez resuelto.
+      const mesCruda = request.query.mes;
+      const anioCruda = request.query.anio;
+      const mes = parseId(mesCruda, `El mes (recibido: ${JSON.stringify(mesCruda)} para portal "${portal}")`);
+      const anio = parseId(anioCruda, `El año (recibido: ${JSON.stringify(anioCruda)} para portal "${portal}")`);
       if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
       if (!contratista.cedula) throw new HttpError(400, 'Esta persona no tiene número de cédula registrado.');
       if (!contratista.eps) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista).');
