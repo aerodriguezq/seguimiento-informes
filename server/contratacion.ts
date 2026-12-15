@@ -9,6 +9,7 @@ import {
   type ArchivoDrive,
 } from './contratacion-documentos.js';
 import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, clasificarDocumento, contieneCedula } from './contratacion-documentos-tipos.js';
+import { CertificadoError, descargarCertificadoAportesEnLinea, descargarCertificadoSOI } from './contratacion-certificados.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -20,7 +21,7 @@ const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
-  'contratistaHistorial', 'contratistaObservacion',
+  'contratistaHistorial', 'contratistaObservacion', 'contratacionCertificado',
 ] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
@@ -88,6 +89,8 @@ function parseContratista(data: any) {
     celular2: text(data?.celular2),
     cargo: text(data?.cargo),
     municipio: text(data?.municipio),
+    eps: text(data?.eps),
+    fechaExpedicionCedula: parseDate(data?.fechaExpedicionCedula, 'Fecha de expedición de la cédula'),
     honorarios: parseHonorarios(data?.honorarios),
     fechaSolicitudDocumentos: parseDate(data?.fechaSolicitudDocumentos, 'Solicitud de documentos'),
     documentosCompletos: parseOption(data?.documentosCompletos, DOCUMENTOS_OPCIONES, 'Pendiente', 'Documentos completos'),
@@ -145,6 +148,7 @@ function parseCuentaCompleta(data: any) {
 
 const fetchContratistas = (sql: SqlClient, projectId: number, id: number | null = null) => sql`
   SELECT contratista_id AS id, proyecto_id AS "projectId", numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio,
+    eps, TO_CHAR(fecha_expedicion_cedula, 'YYYY-MM-DD') AS "fechaExpedicionCedula",
     honorarios_mensuales AS honorarios,
     TO_CHAR(fecha_solicitud_documentos, 'YYYY-MM-DD') AS "fechaSolicitudDocumentos",
     documentos_completos AS "documentosCompletos",
@@ -270,11 +274,12 @@ export async function handleContratacion(
         validarFechasContrato(c);
         await assertContratoLibre(sql, projectId, c.numeroContrato, null);
         const [row] = (await sql`
-          INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, honorarios_mensuales,
+          INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, eps,
+            fecha_expedicion_cedula, honorarios_mensuales,
             fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio,
             fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones)
           SELECT ${projectId}::bigint, COALESCE(MAX(numero), 0) + 1, ${c.nombres}, ${c.apellidos}, ${c.cedula}, ${c.celular}, ${c.celular2},
-            ${c.cargo}, ${c.municipio}, ${c.honorarios}::numeric, ${c.fechaSolicitudDocumentos}::date, ${c.documentosCompletos},
+            ${c.cargo}, ${c.municipio}, ${c.eps}, ${c.fechaExpedicionCedula}::date, ${c.honorarios}::numeric, ${c.fechaSolicitudDocumentos}::date, ${c.documentosCompletos},
             ${c.fechaSolicitudJuridica}::date, ${c.fechaRecepcionContrato}::date, ${c.numeroContrato}, ${c.fechaInicio}::date,
             ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}
           FROM contratistas WHERE proyecto_id = ${projectId}::bigint
@@ -300,7 +305,8 @@ export async function handleContratacion(
         await assertContratoLibre(sql, projectId, c.numeroContrato, id);
         await sql`
           UPDATE contratistas SET nombres = ${c.nombres}, apellidos = ${c.apellidos}, cedula = ${c.cedula}, celular = ${c.celular},
-            celular2 = ${c.celular2}, cargo = ${c.cargo}, municipio = ${c.municipio}, honorarios_mensuales = ${c.honorarios}::numeric,
+            celular2 = ${c.celular2}, cargo = ${c.cargo}, municipio = ${c.municipio}, eps = ${c.eps},
+            fecha_expedicion_cedula = ${c.fechaExpedicionCedula}::date, honorarios_mensuales = ${c.honorarios}::numeric,
             fecha_solicitud_documentos = ${c.fechaSolicitudDocumentos}::date, documentos_completos = ${c.documentosCompletos},
             fecha_solicitud_juridica = ${c.fechaSolicitudJuridica}::date, fecha_recepcion_contrato = ${c.fechaRecepcionContrato}::date,
             numero_contrato = ${c.numeroContrato}, fecha_inicio = ${c.fechaInicio}::date,
@@ -583,6 +589,44 @@ export async function handleContratacion(
       throw new HttpError(405, 'Operación no soportada.');
     }
 
+    // Certificado de aportes de un contratista para un mes puntual, traído
+    // en vivo desde el portal del operador de PILA (sin guardarlo): ver
+    // contratacion-certificados.ts. Asopagos queda pendiente (su portal
+    // exige usuario y clave).
+    if (kind === 'contratacionCertificado' && request.method === 'GET') {
+      const contratistaId = parseId(request.query.contratistaId, 'El contratista');
+      const [contratista] = await fetchContratistas(sql, await projectOfContratista(sql, contratistaId), contratistaId);
+      await assertProject(Number(contratista.projectId));
+      const portal = text(request.query.portal);
+      const mes = parseId(request.query.mes, 'El mes');
+      const anio = parseId(request.query.anio, 'El año');
+      if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
+      if (!contratista.cedula) throw new HttpError(400, 'Esta persona no tiene número de cédula registrado.');
+      if (!contratista.eps) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista).');
+      const datosCertificado = {
+        tipoDocumento: 'Cédula de ciudadanía',
+        numeroDocumento: String(contratista.cedula),
+        eps: String(contratista.eps),
+        fechaExpedicionCedula: contratista.fechaExpedicionCedula ? String(contratista.fechaExpedicionCedula) : null,
+        mes, anio,
+      };
+      try {
+        const { contenido, nombreArchivo } = portal === 'soi' ? await descargarCertificadoSOI(datosCertificado)
+          : portal === 'aportesenlinea' ? await descargarCertificadoAportesEnLinea(datosCertificado)
+          : (() => { throw new HttpError(400, 'Portal no soportado.'); })();
+        response.setHeader('Content-Type', 'application/pdf');
+        response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(nombreArchivo)}`);
+        response.setHeader('Cache-Control', 'private, no-store');
+        response.setHeader('X-Content-Type-Options', 'nosniff');
+        return response.status(200).send(contenido);
+      } catch (certError) {
+        if (certError instanceof CertificadoError) {
+          return response.status(502).json({ data: null, meta: { enlaceManual: certError.enlaceManual }, errors: [certError.message] });
+        }
+        throw certError;
+      }
+    }
+
     // Documentos de Drive de una cuenta de cobro (ver documentosDeCuenta).
     if (kind === 'contratacionDocumentos' || kind === 'contratacionArchivo') {
       const cuentaId = parseId(request.method === 'GET' ? request.query.cuentaId : data.cuentaId, 'La cuenta');
@@ -677,6 +721,9 @@ export async function handleContratacion(
       const mensaje = String((error as Error).message);
       const migracion = mensaje.includes('contratista_observaciones') ? '068' : mensaje.includes('contratista_historial') ? '066' : mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
+    }
+    if (code === '42703' && /\beps\b|fecha_expedicion_cedula/.test(String((error as Error).message))) {
+      return fail(503, 'Falta ejecutar la migración 069 (Contratación) en la base de datos.');
     }
     if (code === '42703' && /checklist|fecha_fin|fecha_liquidacion|motivo_liquidacion/.test(String((error as Error).message))) {
       return fail(503, 'Falta ejecutar la migración 065 (Contratación) en la base de datos.');

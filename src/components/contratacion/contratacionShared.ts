@@ -48,6 +48,8 @@ export interface Contratista {
   celular2: string;
   cargo: string;
   municipio: string;
+  eps: string;
+  fechaExpedicionCedula: string | null;
   honorarios: number | null;
   fechaSolicitudDocumentos: string | null;
   documentosCompletos: string;

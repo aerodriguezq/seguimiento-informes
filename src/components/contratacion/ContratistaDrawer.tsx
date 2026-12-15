@@ -12,11 +12,18 @@ import { Seccion } from './ContratacionShell';
 import { CHECKLIST_CONTRATISTA, Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, contratacionRequest, fmtPeriodo, fullName, todayIso } from './contratacionShared';
 
 const EMPTY_PERSONA = {
-  nombres: '', apellidos: '', cedula: '', celular: '', celular2: '', cargo: '', municipio: '', honorarios: '',
+  nombres: '', apellidos: '', cedula: '', celular: '', celular2: '', cargo: '', municipio: '', eps: '', fechaExpedicionCedula: '', honorarios: '',
   fechaSolicitudDocumentos: '', documentosCompletos: 'Pendiente', fechaSolicitudJuridica: '', fechaRecepcionContrato: '',
   numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '',
 };
 type PersonaForm = typeof EMPTY_PERSONA;
+
+// Para la descarga automática del certificado de aportes (ver
+// CertificadoAportes), el servidor busca la que más se parezca entre las que
+// tiene el portal -- no hace falta que el nombre quede exacto.
+const EPS_SUGERIDAS = [
+  'Nueva EPS', 'Sanitas', 'Salud Total', 'Compensar', 'Sura', 'Famisanar', 'Coosalud', 'Salud Mía', 'S.O.S.', 'Aliansalud', 'Mutual Ser', 'Comfenalco Valle',
+];
 
 function pickForm<T extends Record<string, string>>(empty: T, source: object): T {
   return Object.fromEntries(Object.keys(empty).map((key) => [key, String((source as any)[key] ?? '')])) as T;
@@ -185,6 +192,10 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Apellidos"><input value={form.apellidos} onChange={(e) => set('apellidos')(e.target.value)} className={INPUT} /></Field>
                 <Field label="No. de cédula"><input inputMode="numeric" value={form.cedula} onChange={(e) => set('cedula')(e.target.value)} className={INPUT} /></Field>
+                <Field label="Fecha de expedición de la cédula"><DateInput value={form.fechaExpedicionCedula} onChange={set('fechaExpedicionCedula')} /></Field>
+                <Field label="EPS">
+                  <CampoConSugerencias label="EPS" value={form.eps} sugerencias={EPS_SUGERIDAS} onChange={set('eps')} className={INPUT} />
+                </Field>
                 <Field label="Honorarios mensuales">
                   <CurrencyInput value={form.honorarios} onChange={set('honorarios')} className={`${INPUT} pl-6`} />
                 </Field>

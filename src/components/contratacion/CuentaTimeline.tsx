@@ -10,6 +10,7 @@ import { DocumentosCuenta } from './DocumentosCuenta';
 import { BitacoraCuenta } from './BitacoraCuenta';
 import { DevolucionesCuenta } from './DevolucionesCuenta';
 import { ObservacionesCuenta } from './ObservacionesCuenta';
+import { CertificadoAportes } from './CertificadoAportes';
 
 export const EMPTY_CUENTA = {
   periodo: '', estado: 'Pendiente por radicar', fechaRecepcion: '', fechaDevolucion: '', motivoDevolucion: '',
@@ -141,6 +142,9 @@ interface CuentaTimelineProps {
 // Lo que cambia al guardar la cuenta: recarga el historial.
 const versionDe = (c: CuentaCobro) => [c.periodo, c.estado, c.fechaRecepcion, c.fechaDevolucion, c.motivoDevolucion, c.fechaRecepcionCorregida, c.fechaAprobacion, c.fechaEnvioPago, c.devoluciones.length].join('|');
 
+// "2026-12" → { mes: 12, anio: 2026 }, para la consulta del certificado.
+const periodoDe = (periodo: string) => ({ mes: Number(periodo.slice(5, 7)), anio: Number(periodo.slice(0, 4)) });
+
 // Lectura: cada paso de la cuenta, qué fecha tiene y qué le falta.
 export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete, onChanged }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
@@ -183,6 +187,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
       <DevolucionesCuenta cuenta={cuenta} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
       <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
       <ObservacionesCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
+      <CertificadoAportes contratistaId={contratista.id} mes={mes} {...periodoDe(cuenta.periodo)} canUsar={canEdit} />
       <BitacoraCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} />
     </article>
   );
@@ -294,6 +299,7 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardad
         <>
           <DocumentosCuenta cuentaId={guardada.id} mes={mes} canEdit={!isSaving} />
           <ObservacionesCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} canEdit={!isSaving} canDelete={canDelete && !isSaving} onChanged={onChanged ?? (async () => {})} />
+          <CertificadoAportes contratistaId={contratista.id} mes={mes} {...periodoDe(guardada.periodo)} canUsar={!isSaving} />
           <BitacoraCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} />
         </>
       )}
