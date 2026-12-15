@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ExternalLink, FileDown, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ExternalLink, FileDown, Loader2 } from 'lucide-react';
 import { contratacionRequest } from './contratacionShared';
 
-// Solo ACH SOI se puede descargar en automático (probado con datos reales).
+// Solo ACH SOI se puede consultar en automático (probado con datos reales).
 // Los otros dos exigen algo que un servidor no puede resolver solo, así que
 // quedan como enlace directo para hacerlo a mano:
 // - Aportes en Línea: su formulario de "Generar certificado" tiene reCAPTCHA
@@ -14,28 +14,21 @@ const MANUALES: { key: string; label: string; url: string; motivo: string }[] = 
   { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/', motivo: 'su portal exige usuario y clave' },
 ];
 
-// Nombre de archivo que vino en el header Content-Disposition (si no, uno
-// genérico).
-function nombreDe(response: Response): string {
-  const header = response.headers.get('content-disposition') ?? '';
-  const m = header.match(/filename\*=UTF-8''([^;]+)/);
-  return m ? decodeURIComponent(m[1]) : 'certificado-soi.pdf';
-}
-
 interface DocumentoPlanilla { tipo: string | null; operadorPlanilla: string | null }
 interface EstadoDocumentos { documentos: DocumentoPlanilla[] }
 
 interface CertificadoAportesProps {
   contratistaId: string;
-  cuentaId: string; // para leer con qué operador se identificó la planilla ya subida (Documentos)
+  cuentaId: string; // para leer con qué operador se identificó la planilla ya subida (Documentos), y para saber a qué carpeta de Drive subir el certificado
   mes: string; // para el aria-label, p.ej. "diciembre 2026"
   periodoMes: number; // 1-12
   periodoAnio: number;
   canUsar: boolean;
 }
 
-// Descarga en vivo el certificado de aportes a seguridad social de la
-// persona desde ACH SOI (sin guardar nada en la app) -- el único de los tres
+// Consulta en vivo el certificado de aportes a seguridad social de la
+// persona desde ACH SOI y lo sube a la carpeta de Drive ya vinculada a esta
+// cuenta de cobro (no se descarga al navegador) -- el único de los tres
 // operadores de PILA que se puede automatizar. Si la planilla que ya se
 // subió en Documentos quedó identificada con otro operador, se ofrece su
 // enlace directo en vez del botón.
@@ -43,6 +36,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   const [operador, setOperador] = useState<string | null | undefined>(undefined); // undefined = aún sin cargar
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<{ mensaje: string; enlaceManual: string | null } | null>(null);
+  const [subido, setSubido] = useState<{ nombreArchivo: string; enlace: string | null } | null>(null);
 
   useEffect(() => {
     let vivo = true;
@@ -57,28 +51,24 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
     return () => { vivo = false; };
   }, [cuentaId]);
 
-  const descargarSOI = async () => {
+  const subirSOI = async () => {
     setCargando(true);
     setError(null);
+    setSubido(null);
     try {
-      const query = new URLSearchParams({ kind: 'contratacionCertificado', contratistaId, portal: 'soi', mes: String(periodoMes), anio: String(periodoAnio) });
-      const response = await fetch(`/api/catalogs?${query}`);
+      const response = await fetch('/api/catalogs?kind=contratacionCertificado', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: { contratistaId, cuentaId, portal: 'soi', mes: periodoMes, anio: periodoAnio } }),
+      });
+      const payload = await response.json().catch(() => null);
       if (!response.ok) {
-        const payload = await response.json().catch(() => null);
-        setError({ mensaje: payload?.errors?.[0] || 'No fue posible descargar el certificado.', enlaceManual: payload?.meta?.enlaceManual ?? null });
+        setError({ mensaje: payload?.errors?.[0] || 'No fue posible subir el certificado.', enlaceManual: payload?.meta?.enlaceManual ?? null });
         return;
       }
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = nombreDe(response);
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+      setSubido({ nombreArchivo: payload.data.nombreArchivo, enlace: payload.data.enlace ?? null });
     } catch {
-      setError({ mensaje: 'No fue posible descargar el certificado.', enlaceManual: null });
+      setError({ mensaje: 'No fue posible subir el certificado.', enlaceManual: null });
     } finally {
       setCargando(false);
     }
@@ -97,7 +87,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
     <section className="mt-4 border-t border-blue-100 pt-3" aria-label={`Certificado de aportes de ${mes}`}>
       <h5 className="flex items-center gap-1.5 text-[13px] font-semibold text-[#1a7fe0]"><FileDown className="h-4 w-4" /> Certificado de aportes</h5>
       <p className="mt-1 text-[11px] text-slate-500">
-        Se consulta en vivo con la cédula y la EPS de la persona (pestaña Datos del contratista), para el mes de esta cuenta.
+        Se consulta en vivo con la cédula y la EPS de la persona (pestaña Datos del contratista), para el mes de esta cuenta, y se sube directo a la carpeta de Drive de esta cuenta.
         {manualDetectado && ` Identificado por la planilla subida en Documentos: ${manualDetectado.label}.`}
       </p>
 
@@ -105,12 +95,12 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
         {mostrarBotonSOI && (
           <button
             type="button"
-            onClick={() => void descargarSOI()}
+            onClick={() => void subirSOI()}
             disabled={cargando}
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50 disabled:opacity-50"
           >
             {cargando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
-            Descargar de ACH SOI
+            Subir certificado de ACH SOI a Drive
           </button>
         )}
         {manualesAMostrar.map((m) => (
@@ -126,6 +116,20 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           </a>
         ))}
       </div>
+
+      {subido && (
+        <p className="mt-2 flex flex-wrap items-start gap-1.5 text-xs text-emerald-700">
+          <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Subido a Drive: «{subido.nombreArchivo}».
+            {subido.enlace && (
+              <a href={subido.enlace} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline">
+                Verlo <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </span>
+        </p>
+      )}
 
       {error && (
         <p className="mt-2 flex flex-wrap items-start gap-1.5 text-xs text-rose-700" role="alert">

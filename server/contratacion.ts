@@ -3,7 +3,7 @@ import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from '
 import { CAMPO_CUENTA_LABEL, CHECKLIST_CONTRATISTA, COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
 import { readSheetsToken } from './google-oauth.js';
 import { getSheetValues, getSpreadsheetInfo } from './google-sheets.js';
-import { getDriveAccessToken } from './google-drive.js';
+import { getDriveAccessToken, uploadDriveFile } from './google-drive.js';
 import {
   DriveError, descargarParaVer, esCarpeta, extraerTexto, idDeEnlaceDrive, listarArchivos, mensajeDeLectura, metadatos, sePuedeLeer, sePuedeVer,
   type ArchivoDrive,
@@ -590,20 +590,29 @@ export async function handleContratacion(
     }
 
     // Certificado de aportes de un contratista para un mes puntual, traído
-    // en vivo desde el portal del operador de PILA (sin guardarlo): ver
-    // contratacion-certificados.ts. Asopagos queda pendiente (su portal
-    // exige usuario y clave).
-    if (kind === 'contratacionCertificado' && request.method === 'GET') {
-      const contratistaId = parseId(request.query.contratistaId, 'El contratista');
+    // en vivo desde el portal del operador de PILA y subido directo a la
+    // carpeta de Drive ya vinculada a esa cuenta de cobro (no se descarga al
+    // navegador): ver contratacion-certificados.ts. Asopagos y Aportes en
+    // Línea quedan como enlace manual (ver CertificadoAportes.tsx). Es POST
+    // porque sube un archivo (efecto secundario), no una simple lectura.
+    if (kind === 'contratacionCertificado' && request.method === 'POST') {
+      const contratistaId = parseId(data.contratistaId, 'El contratista');
+      const cuentaId = parseId(data.cuentaId, 'La cuenta de cobro');
       const [contratista] = await fetchContratistas(sql, await projectOfContratista(sql, contratistaId), contratistaId);
       await assertProject(Number(contratista.projectId));
-      const portal = text(request.query.portal);
-      const mes = parseId(request.query.mes, 'El mes');
-      const anio = parseId(request.query.anio, 'El año');
+      const portal = text(data.portal);
+      const mes = parseId(data.mes, 'El mes');
+      const anio = parseId(data.anio, 'El año');
       if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
       if (!contratista.cedula) throw new HttpError(400, 'Esta persona no tiene número de cédula registrado.');
       if (!contratista.eps) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista).');
       if (portal !== 'soi') throw new HttpError(400, 'Portal no soportado.');
+      const [vinculo] = (await sql`
+        SELECT drive_id AS "driveId", es_carpeta AS "esCarpeta" FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}
+      `) as any[];
+      if (!vinculo || !vinculo.esCarpeta) {
+        throw new HttpError(400, 'Esta cuenta no tiene una carpeta de Drive vinculada (pestaña Documentos) -- vincúlala antes de subir el certificado.');
+      }
       const datosCertificado = {
         tipoDocumento: 'Cédula de ciudadanía',
         numeroDocumento: String(contratista.cedula),
@@ -612,11 +621,10 @@ export async function handleContratacion(
       };
       try {
         const { contenido, nombreArchivo } = await descargarCertificadoSOI(datosCertificado);
-        response.setHeader('Content-Type', 'application/pdf');
-        response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(nombreArchivo)}`);
-        response.setHeader('Cache-Control', 'private, no-store');
-        response.setHeader('X-Content-Type-Options', 'nosniff');
-        return response.status(200).send(contenido);
+        const { token } = await cuentaDeGoogleConectada(sql);
+        const subido = await uploadDriveFile(token, vinculo.driveId, nombreArchivo, 'application/pdf', contenido.toString('base64'));
+        await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `Subió a Drive el certificado de aportes de ACH SOI: «${nombreArchivo}»` }]);
+        return ok({ nombreArchivo, enlace: subido.webViewLink });
       } catch (certError) {
         if (certError instanceof CertificadoError) {
           return response.status(502).json({ data: null, meta: { enlaceManual: certError.enlaceManual }, errors: [certError.message] });
