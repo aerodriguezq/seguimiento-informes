@@ -142,8 +142,10 @@ interface CuentaTimelineProps {
 // Lo que cambia al guardar la cuenta: recarga el historial.
 const versionDe = (c: CuentaCobro) => [c.periodo, c.estado, c.fechaRecepcion, c.fechaDevolucion, c.motivoDevolucion, c.fechaRecepcionCorregida, c.fechaAprobacion, c.fechaEnvioPago, c.devoluciones.length].join('|');
 
-// "2026-12" → { mes: 12, anio: 2026 }, para la consulta del certificado.
-const periodoDe = (periodo: string) => ({ mes: Number(periodo.slice(5, 7)), anio: Number(periodo.slice(0, 4)) });
+// "2026-12" → { periodoMes: 12, periodoAnio: 2026 }, para la consulta del
+// certificado -- nombres distintos de "mes" (la prop de la etiqueta en
+// texto) para no chocar con ella al pasarlos juntos por spread.
+const periodoDe = (periodo: string) => ({ periodoMes: Number(periodo.slice(5, 7)), periodoAnio: Number(periodo.slice(0, 4)) });
 
 // Lectura: cada paso de la cuenta, qué fecha tiene y qué le falta.
 export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete, onChanged }) => {
