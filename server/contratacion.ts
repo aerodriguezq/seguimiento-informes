@@ -9,7 +9,7 @@ import {
   type ArchivoDrive,
 } from './contratacion-documentos.js';
 import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, clasificarDocumento, contieneCedula, identificarOperadorPlanilla } from './contratacion-documentos-tipos.js';
-import { CertificadoError, descargarCertificadoAportesEnLinea, descargarCertificadoSOI } from './contratacion-certificados.js';
+import { CertificadoError, descargarCertificadoSOI } from './contratacion-certificados.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -603,17 +603,15 @@ export async function handleContratacion(
       if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
       if (!contratista.cedula) throw new HttpError(400, 'Esta persona no tiene número de cédula registrado.');
       if (!contratista.eps) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista).');
+      if (portal !== 'soi') throw new HttpError(400, 'Portal no soportado.');
       const datosCertificado = {
         tipoDocumento: 'Cédula de ciudadanía',
         numeroDocumento: String(contratista.cedula),
         eps: String(contratista.eps),
-        fechaExpedicionCedula: contratista.fechaExpedicionCedula ? String(contratista.fechaExpedicionCedula) : null,
         mes, anio,
       };
       try {
-        const { contenido, nombreArchivo } = portal === 'soi' ? await descargarCertificadoSOI(datosCertificado)
-          : portal === 'aportesenlinea' ? await descargarCertificadoAportesEnLinea(datosCertificado)
-          : (() => { throw new HttpError(400, 'Portal no soportado.'); })();
+        const { contenido, nombreArchivo } = await descargarCertificadoSOI(datosCertificado);
         response.setHeader('Content-Type', 'application/pdf');
         response.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(nombreArchivo)}`);
         response.setHeader('Cache-Control', 'private, no-store');
