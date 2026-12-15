@@ -56,10 +56,10 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
     setError(null);
     setSubido(null);
     try {
-      const response = await fetch('/api/catalogs?kind=contratacionCertificado', {
+      const response = await fetch('/api/catalogs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: { contratistaId, cuentaId, portal: 'soi', mes: periodoMes, anio: periodoAnio } }),
+        body: JSON.stringify({ kind: 'contratacionCertificado', data: { contratistaId, cuentaId, portal: 'soi', mes: periodoMes, anio: periodoAnio } }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
