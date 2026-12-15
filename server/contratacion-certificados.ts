@@ -100,21 +100,33 @@ const SOI_TIPOS_DOCUMENTO: Record<string, string> = {
 };
 
 export async function descargarCertificadoSOI(d: DatosCertificado): Promise<CertificadoDescargado> {
-  let getResponse: Response;
-  try {
-    getResponse = await fetchConReintento(SOI_URL, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
-  } catch {
-    throw new CertificadoError('ACH SOI no respondió. Inténtalo de nuevo o ábrelo manualmente.', SOI_URL);
+  // El sitio tiene protección anti-robots (Reblaze/perfdrive): a veces, en vez
+  // del formulario real, devuelve una página "cascarón" sin ningún campo
+  // (sin el <select> de EPS). Si eso pasa, no hay consulta real que hacer --
+  // se reintenta una vez y, si persiste, se avisa del bloqueo en vez de decir
+  // (incorrectamente) que no existe el certificado.
+  let html = '';
+  let sesion: string | undefined;
+  let epsOpciones: OpcionSelect[] = [];
+  for (let intento = 0; intento < 2 && epsOpciones.length === 0; intento++) {
+    let getResponse: Response;
+    try {
+      getResponse = await fetchConReintento(SOI_URL, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
+    } catch {
+      throw new CertificadoError('ACH SOI no respondió. Inténtalo de nuevo o ábrelo manualmente.', SOI_URL);
+    }
+    if (!getResponse.ok) throw new CertificadoError('ACH SOI no respondió correctamente.', SOI_URL);
+    html = await getResponse.text();
+    const cookies = (getResponse.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
+    sesion = cookies.map((c) => c.split(';')[0]).find((c) => c.startsWith('nuevoSoiAchColombiaSessionID='));
+    epsOpciones = extraerOpcionesSelect(html, 'administradoraSalud');
   }
-  if (!getResponse.ok) throw new CertificadoError('ACH SOI no respondió correctamente.', SOI_URL);
-  const html = await getResponse.text();
-
-  const cookies = (getResponse.headers as unknown as { getSetCookie?: () => string[] }).getSetCookie?.() ?? [];
-  const sesion = cookies.map((c) => c.split(';')[0]).find((c) => c.startsWith('nuevoSoiAchColombiaSessionID='));
   if (!sesion) throw new CertificadoError('No fue posible iniciar la consulta en ACH SOI.', SOI_URL);
+  if (epsOpciones.length === 0) {
+    throw new CertificadoError('ACH SOI bloqueó la consulta automática (protección anti-robots). Inténtalo de nuevo en unos minutos o hazlo a mano.', SOI_URL);
+  }
 
   const tipoDocumentoCod = SOI_TIPOS_DOCUMENTO[normalizar(d.tipoDocumento)] ?? '1';
-  const epsOpciones = extraerOpcionesSelect(html, 'administradoraSalud');
   const epsCod = buscarOpcion(epsOpciones, d.eps);
   if (!epsCod) throw new CertificadoError(`No se encontró la EPS "${d.eps}" en ACH SOI -- revisa cómo está escrita o consúltalo a mano.`, SOI_URL);
 
