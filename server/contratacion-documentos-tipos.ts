@@ -111,3 +111,24 @@ export function contieneCedula(textoOcr: string, cedula: string): boolean | null
   if (buscada.length < 5) return null;
   return textoOcr.replace(/(\d)[.,\s](?=\d)/g, '$1').includes(buscada);
 }
+
+// Con qué operador de PILA se pagó la planilla, según el pie de página o el
+// membrete que trae cada uno en su PDF -- para que "Certificado de aportes"
+// (ver server/contratacion-certificados.ts) ofrezca directo el botón del
+// portal correcto, sin que la persona tenga que adivinar cuál es.
+export const OPERADORES_PLANILLA = ['soi', 'aportesenlinea', 'asopagos'] as const;
+export type OperadorPlanilla = (typeof OPERADORES_PLANILLA)[number];
+
+const PATRONES_OPERADOR: Record<OperadorPlanilla, RegExp[]> = {
+  soi: [/ach colombia/, /achcolombia/, /nuevosoi/, /\bsoi\b/],
+  aportesenlinea: [/aportes en linea/, /aportesenlinea/],
+  asopagos: [/asopagos/, /enlace-?apb/, /\binterssi\b/],
+};
+
+// null si no se reconoce ninguno, o si el texto menciona más de uno (más
+// vale no adivinar que ofrecer el botón equivocado).
+export function identificarOperadorPlanilla(textoOcr: string): OperadorPlanilla | null {
+  const texto = normalizeText(textoOcr);
+  const encontrados = OPERADORES_PLANILLA.filter((op) => PATRONES_OPERADOR[op].some((re) => re.test(texto)));
+  return encontrados.length === 1 ? encontrados[0] : null;
+}

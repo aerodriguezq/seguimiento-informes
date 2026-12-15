@@ -8,7 +8,7 @@ import {
   DriveError, descargarParaVer, esCarpeta, extraerTexto, idDeEnlaceDrive, listarArchivos, mensajeDeLectura, metadatos, sePuedeLeer, sePuedeVer,
   type ArchivoDrive,
 } from './contratacion-documentos.js';
-import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, clasificarDocumento, contieneCedula } from './contratacion-documentos-tipos.js';
+import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, clasificarDocumento, contieneCedula, identificarOperadorPlanilla } from './contratacion-documentos-tipos.js';
 import { CertificadoError, descargarCertificadoAportesEnLinea, descargarCertificadoSOI } from './contratacion-certificados.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
@@ -918,24 +918,28 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
   `) as any[];
   const rows = (await sql`
     SELECT file_id AS "fileId", nombre, mime_type AS "mimeType", tamano, enlace, tipo AS "tipoOcr", tipo_manual AS "tipoManual",
-      cedula_encontrada AS "cedulaEncontrada", error, LEFT(texto, 300) AS extracto
+      cedula_encontrada AS "cedulaEncontrada", error, texto, LEFT(texto, 300) AS extracto
     FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY nombre
   `) as any[];
-  const documentos = rows.map((row) => ({
-    fileId: row.fileId,
-    nombre: row.nombre,
-    mimeType: row.mimeType,
-    tamano: row.tamano === null ? null : Number(row.tamano),
-    enlace: row.enlace,
-    tipo: row.tipoManual ?? row.tipoOcr,
-    tipoOcr: row.tipoOcr,
-    manual: row.tipoManual !== null,
-    leido: row.tipoOcr !== null,
-    cedulaEncontrada: row.cedulaEncontrada,
-    error: row.error,
-    extracto: row.extracto,
-    sePuedeVer: sePuedeVer(row.mimeType),
-  }));
+  const documentos = rows.map((row) => {
+    const tipo = row.tipoManual ?? row.tipoOcr;
+    return {
+      fileId: row.fileId,
+      nombre: row.nombre,
+      mimeType: row.mimeType,
+      tamano: row.tamano === null ? null : Number(row.tamano),
+      enlace: row.enlace,
+      tipo,
+      tipoOcr: row.tipoOcr,
+      manual: row.tipoManual !== null,
+      leido: row.tipoOcr !== null,
+      cedulaEncontrada: row.cedulaEncontrada,
+      error: row.error,
+      extracto: row.extracto,
+      operadorPlanilla: tipo === 'Planilla de seguridad social' ? identificarOperadorPlanilla(row.texto ?? '') : null,
+      sePuedeVer: sePuedeVer(row.mimeType),
+    };
+  });
   return { vinculo: vinculo ?? null, documentos, pendientes: documentos.filter((doc) => !doc.leido).length };
 };
 

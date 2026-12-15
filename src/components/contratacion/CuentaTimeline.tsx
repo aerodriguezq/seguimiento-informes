@@ -187,7 +187,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
       <DevolucionesCuenta cuenta={cuenta} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
       <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
       <ObservacionesCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
-      <CertificadoAportes contratistaId={contratista.id} mes={mes} {...periodoDe(cuenta.periodo)} canUsar={canEdit} />
+      <CertificadoAportes contratistaId={contratista.id} cuentaId={cuenta.id} mes={mes} {...periodoDe(cuenta.periodo)} canUsar={canEdit} />
       <BitacoraCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} />
     </article>
   );
@@ -299,7 +299,7 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardad
         <>
           <DocumentosCuenta cuentaId={guardada.id} mes={mes} canEdit={!isSaving} />
           <ObservacionesCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} canEdit={!isSaving} canDelete={canDelete && !isSaving} onChanged={onChanged ?? (async () => {})} />
-          <CertificadoAportes contratistaId={contratista.id} mes={mes} {...periodoDe(guardada.periodo)} canUsar={!isSaving} />
+          <CertificadoAportes contratistaId={contratista.id} cuentaId={guardada.id} mes={mes} {...periodoDe(guardada.periodo)} canUsar={!isSaving} />
           <BitacoraCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} />
         </>
       )}

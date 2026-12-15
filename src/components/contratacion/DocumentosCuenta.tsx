@@ -21,6 +21,7 @@ export interface DocumentoCuenta {
   cedulaEncontrada: boolean | null;
   error: string;
   extracto: string;
+  operadorPlanilla: string | null; // solo si tipo es "Planilla de seguridad social"
   sePuedeVer: boolean;
 }
 
