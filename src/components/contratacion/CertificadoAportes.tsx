@@ -17,10 +17,14 @@ import { contratacionRequest } from './contratacionShared';
 //   pide login -- eso solo hace falta para "Paga tu planilla" y otras
 //   funciones (ver asopagos-login-autofill.user.js) -- pero sí pide
 //   resolver un captcha de imagen propio (confirmado el 2026-12-16 viendo
-//   el formulario real).
+//   el formulario real). Ese formulario solo carga bien si se llega por la
+//   portada (entrar directo a la URL del .jsp hace que el sitio redirija de
+//   vuelta a la portada) -- por eso el enlace sigue siendo la portada, y los
+//   datos quedan "esperando" (ver asopagos-certificado-autofill.user.js)
+//   hasta que la persona abra el modal "Certificado de pago" a mano.
 const MANUALES: { key: string; label: string; url: string; motivo: string }[] = [
   { key: 'aportesenlinea', label: 'Aportes en Línea', url: 'https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx', motivo: 'su formulario pide resolver un reCAPTCHA' },
-  { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/descargarCertificacionPago.jsp', motivo: 'su formulario pide resolver un captcha de imagen' },
+  { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/', motivo: 'su formulario pide resolver un captcha de imagen' },
 ];
 
 // IDs reales del formulario (ctl00$contenido$... en el HTML de la página),
