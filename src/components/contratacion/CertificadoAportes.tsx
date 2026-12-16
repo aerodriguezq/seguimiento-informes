@@ -7,12 +7,32 @@ import { contratacionRequest } from './contratacionShared';
 // quedan como enlace directo para hacerlo a mano:
 // - Aportes en Línea: su formulario de "Generar certificado" tiene reCAPTCHA
 //   (confirmado el 2026-12-16 viendo el sitio real -- antes no se veía en el
-//   HTML crudo que se había revisado).
+//   HTML crudo que se había revisado). Para no hacerle teclear todo, el
+//   enlace lleva los datos en el fragmento (#...) de la URL -- nunca llegan
+//   al servidor de Aportes en Línea -- y, con el userscript de
+//   tools/userscripts/aportes-en-linea-autofill.user.js instalado (una sola
+//   vez, en Tampermonkey), los deja ya puestos en el formulario: solo falta
+//   el reCAPTCHA y el botón "Generar certificado".
 // - Asopagos: su portal exige usuario y clave (ver contratacion-certificados.ts).
 const MANUALES: { key: string; label: string; url: string; motivo: string }[] = [
   { key: 'aportesenlinea', label: 'Aportes en Línea', url: 'https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx', motivo: 'su formulario pide resolver un reCAPTCHA' },
   { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/', motivo: 'su portal exige usuario y clave' },
 ];
+
+// IDs reales del formulario (ctl00$contenido$... en el HTML de la página),
+// confirmados viendo el sitio el 2026-12-16 -- ver el userscript para cómo
+// se usan.
+function urlAportesEnLinea(base: string, datos: { cedula: string; eps: string; fechaExpedicionCedula: string | null; mes: number; anio: number }): string {
+  if (!datos.cedula || !datos.eps || !datos.fechaExpedicionCedula) return base;
+  const params = new URLSearchParams({
+    cedula: datos.cedula,
+    eps: datos.eps,
+    fechaExp: datos.fechaExpedicionCedula.replace(/-/g, '/'), // DB: YYYY-MM-DD -> el campo pide AAAA/MM/DD
+    mes: String(datos.mes).padStart(2, '0'),
+    anio: String(datos.anio),
+  });
+  return `${base}#${params.toString()}`;
+}
 
 interface DocumentoPlanilla { tipo: string | null; operadorPlanilla: string | null }
 interface EstadoDocumentos { documentos: DocumentoPlanilla[] }
@@ -20,6 +40,9 @@ interface EstadoDocumentos { documentos: DocumentoPlanilla[] }
 interface CertificadoAportesProps {
   contratistaId: string;
   cuentaId: string; // para leer con qué operador se identificó la planilla ya subida (Documentos), y para saber a qué carpeta de Drive subir el certificado
+  cedula: string;
+  eps: string;
+  fechaExpedicionCedula: string | null;
   mes: string; // para el aria-label, p.ej. "diciembre 2026"
   periodoMes: number; // 1-12
   periodoAnio: number;
@@ -32,7 +55,7 @@ interface CertificadoAportesProps {
 // operadores de PILA que se puede automatizar. Si la planilla que ya se
 // subió en Documentos quedó identificada con otro operador, se ofrece su
 // enlace directo en vez del botón.
-export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contratistaId, cuentaId, mes, periodoMes, periodoAnio, canUsar }) => {
+export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contratistaId, cuentaId, cedula, eps, fechaExpedicionCedula, mes, periodoMes, periodoAnio, canUsar }) => {
   const [operador, setOperador] = useState<string | null | undefined>(undefined); // undefined = aún sin cargar
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<{ mensaje: string; enlaceManual: string | null } | null>(null);
@@ -106,10 +129,10 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
         {manualesAMostrar.map((m) => (
           <a
             key={m.key}
-            href={m.url}
+            href={m.key === 'aportesenlinea' ? urlAportesEnLinea(m.url, { cedula, eps, fechaExpedicionCedula, mes: periodoMes, anio: periodoAnio }) : m.url}
             target="_blank"
             rel="noreferrer"
-            title={`No se puede automatizar: ${m.motivo}`}
+            title={m.key === 'aportesenlinea' ? `No se puede automatizar: ${m.motivo}. Con el userscript instalado (ver tools/userscripts), llega con los datos ya puestos.` : `No se puede automatizar: ${m.motivo}`}
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"
           >
             <ExternalLink className="h-3.5 w-3.5" /> Abrir {m.label} (a mano)
