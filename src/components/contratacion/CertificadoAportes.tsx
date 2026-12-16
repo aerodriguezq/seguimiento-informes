@@ -19,13 +19,31 @@ import { contratacionRequest } from './contratacionShared';
 //   resolver un captcha de imagen propio (confirmado el 2026-12-16 viendo
 //   el formulario real). Ese formulario solo carga bien si se llega por la
 //   portada (entrar directo a la URL del .jsp hace que el sitio redirija de
-//   vuelta a la portada) -- por eso el enlace sigue siendo la portada, y los
-//   datos quedan "esperando" (ver asopagos-certificado-autofill.user.js)
-//   hasta que la persona abra el modal "Certificado de pago" a mano.
+//   vuelta a la portada), y Tampermonkey no corre ningún script en esa
+//   portada (confirmado en vivo: su propio ícono dice "no hay ningún script
+//   en ejecución" ahí, aunque sí corre dentro del formulario) -- por eso los
+//   datos no pueden pasar por el fragmento de la URL ni por GM_setValue/
+//   GM_getValue. En vez de eso usan window.name: se abre la pestaña con
+//   `abrirAsopagos` (más abajo) y se le pone el dato en `window.name` ANTES
+//   de navegarla -- eso sobrevive a cualquier redirección dentro de la misma
+//   pestaña, sin depender de que corra ningún script ahí. El formulario
+//   (ver asopagos-certificado-autofill.user.js) lo lee con `window.top.name`
+//   -- válido porque está en el mismo origen que la portada.
 const MANUALES: { key: string; label: string; url: string; motivo: string }[] = [
   { key: 'aportesenlinea', label: 'Aportes en Línea', url: 'https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx', motivo: 'su formulario pide resolver un reCAPTCHA' },
   { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/', motivo: 'su formulario pide resolver un captcha de imagen' },
 ];
+
+function abrirAsopagos(datos: { cedula: string; mes: number; anio: number }) {
+  const payload = JSON.stringify({ cedula: datos.cedula, mes: String(datos.mes).padStart(2, '0'), anio: String(datos.anio) });
+  const ventana = window.open('', '_blank');
+  if (!ventana) {
+    window.open('https://www.enlace-apb.com/interssi/', '_blank', 'noreferrer');
+    return;
+  }
+  ventana.name = payload;
+  ventana.location.href = 'https://www.enlace-apb.com/interssi/';
+}
 
 // IDs reales del formulario (ctl00$contenido$... en el HTML de la página),
 // confirmados viendo el sitio el 2026-12-16 -- ver el userscript para cómo
@@ -39,14 +57,6 @@ function urlAportesEnLinea(base: string, datos: { cedula: string; eps: string; f
     mes: String(datos.mes).padStart(2, '0'),
     anio: String(datos.anio),
   });
-  return `${base}#${params.toString()}`;
-}
-
-// IDs reales del formulario (tipoID, numeroID, ano, mes), confirmados viendo
-// el sitio el 2026-12-16 -- ver asopagos-certificado-autofill.user.js.
-function urlAsopagos(base: string, datos: { cedula: string; mes: number; anio: number }): string {
-  if (!datos.cedula) return base;
-  const params = new URLSearchParams({ cedula: datos.cedula, mes: String(datos.mes).padStart(2, '0'), anio: String(datos.anio) });
   return `${base}#${params.toString()}`;
 }
 
@@ -143,21 +153,19 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           </button>
         )}
         {manualesAMostrar.map((m) => {
-          const href = m.key === 'aportesenlinea'
-            ? urlAportesEnLinea(m.url, { cedula, eps, fechaExpedicionCedula, mes: periodoMes, anio: periodoAnio })
-            : m.key === 'asopagos'
-              ? urlAsopagos(m.url, { cedula, mes: periodoMes, anio: periodoAnio })
-              : m.url;
           const tieneAutofill = m.key === 'aportesenlinea' || m.key === 'asopagos';
+          const title = `No se puede automatizar: ${m.motivo}.${tieneAutofill ? ' Con el userscript instalado (ver tools/userscripts), llega con los datos ya puestos.' : ''}`;
+          const className = 'inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50';
+          if (m.key === 'asopagos') {
+            return (
+              <button key={m.key} type="button" onClick={() => abrirAsopagos({ cedula, mes: periodoMes, anio: periodoAnio })} title={title} className={className}>
+                <ExternalLink className="h-3.5 w-3.5" /> Abrir {m.label} (a mano)
+              </button>
+            );
+          }
+          const href = m.key === 'aportesenlinea' ? urlAportesEnLinea(m.url, { cedula, eps, fechaExpedicionCedula, mes: periodoMes, anio: periodoAnio }) : m.url;
           return (
-            <a
-              key={m.key}
-              href={href}
-              target="_blank"
-              rel="noreferrer"
-              title={`No se puede automatizar: ${m.motivo}.${tieneAutofill ? ' Con el userscript instalado (ver tools/userscripts), llega con los datos ya puestos.' : ''}`}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"
-            >
+            <a key={m.key} href={href} target="_blank" rel="noreferrer" title={title} className={className}>
               <ExternalLink className="h-3.5 w-3.5" /> Abrir {m.label} (a mano)
             </a>
           );
