@@ -345,10 +345,17 @@ async function callback(request: VercelRequest, response: VercelResponse) {
       return response.redirect(302, '/');
     }
 
+    // Queda registrado de qué usuario de la app es esta conexión (quien
+    // tenga la sesión app_session iniciada al momento de conectar) -- así
+    // Contratación puede usar la cuenta de Google de CADA persona en vez de
+    // "la más reciente conectada por cualquiera" (ver cuentaDeGoogleConectada
+    // en contratacion.ts). Si por algo no hay sesión de app activa en este
+    // momento, queda NULL y esa conexión no la puede usar nadie desde ahí.
+    const appUser = await getSessionUser(request, sql);
     const sessionId = crypto.randomUUID();
     await sql`
-      INSERT INTO google_drive_sessions (session_id, google_email, token_json, expires_at)
-      VALUES (${sessionId}, ${user.email}, ${JSON.stringify(tokens)}, NOW() + INTERVAL '30 days')
+      INSERT INTO google_drive_sessions (session_id, google_email, token_json, expires_at, app_user_email)
+      VALUES (${sessionId}, ${user.email}, ${JSON.stringify(tokens)}, NOW() + INTERVAL '30 days', ${appUser?.email ?? null})
     `;
     response.setHeader('Set-Cookie', [sessionCookie(sessionId), clearOAuthStateCookie()]);
     return response.redirect(302, '/?drive=connected');

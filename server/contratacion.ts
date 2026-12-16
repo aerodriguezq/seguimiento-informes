@@ -621,7 +621,7 @@ export async function handleContratacion(
       };
       try {
         const { contenido, nombreArchivo } = await descargarCertificadoSOI(datosCertificado);
-        const { token } = await cuentaDeGoogleConectada(sql);
+        const { token } = await cuentaDeGoogleConectada(sql, request);
         const subido = await uploadDriveFile(token, vinculo.driveId, nombreArchivo, 'application/pdf', contenido.toString('base64'));
         await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `Subió a Drive el certificado de aportes de ACH SOI: «${nombreArchivo}»` }]);
         return ok({ nombreArchivo, enlace: subido.webViewLink });
@@ -905,11 +905,18 @@ function planificar(rows: any[], contratistas: any[], cuentas: any[], periodo: s
 
 const PRESUPUESTO_LECTURA_MS = 35000;
 
-async function cuentaDeGoogleConectada(sql: SqlClient): Promise<{ token: string; email: string }> {
+// Ojo: la cuenta de Google que se usa es la de LA PERSONA QUE HIZO ESTA
+// PETICIÓN (su sesión app_session), no "la más reciente conectada por
+// cualquiera" -- cada quien conecta su propia cuenta desde Fuentes Drive y
+// son independientes entre sí, puede haber varias a la vez.
+async function cuentaDeGoogleConectada(sql: SqlClient, request: VercelRequest): Promise<{ token: string; email: string }> {
+  const user = await getSessionUser(request, sql);
+  if (!user) throw new HttpError(401, 'Tu sesión expiró. Vuelve a iniciar sesión.');
   const [session] = (await sql`
-    SELECT token_json, google_email FROM google_drive_sessions WHERE expires_at > NOW() ORDER BY created_at DESC LIMIT 1
+    SELECT token_json, google_email FROM google_drive_sessions
+    WHERE expires_at > NOW() AND app_user_email = ${user.email} ORDER BY created_at DESC LIMIT 1
   `) as any[];
-  if (!session) throw new HttpError(409, 'No hay una cuenta de Google conectada en la app. Un administrador debe conectarla desde Fuentes Drive.');
+  if (!session) throw new HttpError(409, 'Tu usuario no tiene una cuenta de Google conectada. Conéctala desde Fuentes Drive.');
   try {
     return { token: await getDriveAccessToken(session.token_json), email: String(session.google_email ?? '') };
   } catch (error) {
@@ -1058,7 +1065,7 @@ async function documentosDeCuenta(
 
   if (kind === 'contratacionArchivo' && request.method === 'GET') {
     const row = await documento();
-    const { token } = await cuentaDeGoogleConectada(sql);
+    const { token } = await cuentaDeGoogleConectada(sql, request);
     try {
       const archivo = await metadatos(token, row.file_id);
       const { tipo, contenido } = await descargarParaVer(token, archivo);
@@ -1105,7 +1112,7 @@ async function documentosDeCuenta(
       if (quitado[0]) await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `Quitó el enlace de Drive «${quitado[0].nombre}»` }]);
       return ok(await fetchDocumentos(sql, cuentaId));
     }
-    const { token, email } = await cuentaDeGoogleConectada(sql);
+    const { token, email } = await cuentaDeGoogleConectada(sql, request);
     if (typeof data.url === 'string') {
       const user = await getSessionUser(request, sql);
       await vincularDrive(sql, cuentaId, token, email, data.url, user?.email ?? '', autor);
