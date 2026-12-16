@@ -7,6 +7,7 @@ import {
   clearOAuthStateCookie,
   clearSessionCookie,
   clearSheetsTokenCookie,
+  driveScope,
   sheetsReadScope,
   sheetsTokenCookie,
 } from '../../../server/google-oauth.js';
@@ -49,20 +50,25 @@ async function logout(request: VercelRequest, response: VercelResponse) {
   return response.status(200).json({ data: { connected: false }, meta: {}, errors: [] });
 }
 
-// Login general de la app (distinto de "Conectar Google Drive"): reutiliza
-// el mismo cliente OAuth y la misma URI de redirección ya autorizada en
-// Google Cloud, pidiendo solo identidad (sin scopes de Drive/Gmail). El
-// estado codifica "app:" para que el callback sepa que es este flujo y no
-// el de conectar Drive.
+// Login general de la app: reutiliza el mismo cliente OAuth y la misma URI
+// de redirección ya autorizada en Google Cloud. Además de identidad, pide de
+// una vez el permiso de Drive -- así cada quien queda con su propia cuenta
+// de Google conectada para Contratación (vincular carpetas, subir el
+// certificado de aportes) con solo loguearse, sin un paso aparte en
+// "Fuentes Drive" (eso sigue existiendo, pero solo para la conexión
+// COMPARTIDA que usan Peticiones/Reportes/Alertas/Proyectos). access_type
+// offline + prompt consent, para que Google mande refresh_token siempre
+// (si no, solo lo manda la primera vez que la persona autoriza Drive). El
+// estado codifica "app:" para que el callback sepa que es este flujo.
 async function appLoginStart(request: VercelRequest, response: VercelResponse) {
   try {
     const client = await getGoogleOAuthClient();
     const state = `app:${crypto.randomUUID()}`;
     response.setHeader('Set-Cookie', sessionCookie(state, 600, 'oauth_state'));
     const url = client.generateAuthUrl({
-      access_type: 'online',
-      prompt: 'select_account',
-      scope: ['openid', 'email', 'profile'],
+      access_type: 'offline',
+      prompt: 'consent',
+      scope: ['openid', 'email', 'profile', driveScope],
       state,
     });
     return response.redirect(302, url);
@@ -328,6 +334,18 @@ async function callback(request: VercelRequest, response: VercelResponse) {
         INSERT INTO app_sesiones (session_id, email, expires_at)
         VALUES (${sessionId}, ${normalizedEmail}, NOW() + INTERVAL '30 days')
       `;
+
+      // Queda también como la cuenta de Google Drive de esta persona para
+      // Contratación (ver cuentaDeGoogleConectada en contratacion.ts) -- con
+      // access_type offline + prompt consent en appLoginStart, Google manda
+      // refresh_token en cada login, así que siempre hay uno fresco acá.
+      if (tokens.refresh_token) {
+        await sql`
+          INSERT INTO google_drive_sessions (session_id, google_email, token_json, expires_at, app_user_email)
+          VALUES (${crypto.randomUUID()}, ${normalizedEmail}, ${JSON.stringify(tokens)}, NOW() + INTERVAL '30 days', ${normalizedEmail})
+        `;
+      }
+
       const cookiesToSet = [sessionCookie(sessionId, 60 * 60 * 24 * 30, 'app_session'), clearOAuthStateCookie()];
 
       // Si este login vino de ssoGeoCampo (sin sesión, mandó a loguearse
