@@ -126,11 +126,12 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   if (!canUsar) return null;
 
   const manualDetectado = MANUALES.find((m) => m.key === operador);
-  // Sin un operador identificado (o si es SOI), se ofrece el botón
-  // automático; junto con él, igual se dejan los enlaces manuales de los
-  // otros dos por si no era SOI.
+  // Si el OCR identificó con cuál de los tres operadores quedó la planilla
+  // (SOI, Aportes en Línea o Asopagos), se muestra solo el botón/enlace de
+  // ese -- nunca los otros dos, que no le sirven a esta persona. Sin un
+  // operador identificado, se ofrecen los tres.
   const mostrarBotonSOI = !manualDetectado;
-  const manualesAMostrar = manualDetectado ? [manualDetectado] : MANUALES;
+  const manualesAMostrar = manualDetectado ? [manualDetectado] : operador === 'soi' ? [] : MANUALES;
 
   return (
     <section className="mt-4 border-t border-blue-100 pt-3" aria-label={`Certificado de aportes de ${mes}`}>
