@@ -13,10 +13,14 @@ import { contratacionRequest } from './contratacionShared';
 //   tools/userscripts/aportes-en-linea-autofill.user.js instalado (una sola
 //   vez, en Tampermonkey), los deja ya puestos en el formulario: solo falta
 //   el reCAPTCHA y el botón "Generar certificado".
-// - Asopagos: su portal exige usuario y clave (ver contratacion-certificados.ts).
+// - Asopagos: su certificado de pago (descargarCertificacionPago.jsp) no
+//   pide login -- eso solo hace falta para "Paga tu planilla" y otras
+//   funciones (ver asopagos-login-autofill.user.js) -- pero sí pide
+//   resolver un captcha de imagen propio (confirmado el 2026-12-16 viendo
+//   el formulario real).
 const MANUALES: { key: string; label: string; url: string; motivo: string }[] = [
   { key: 'aportesenlinea', label: 'Aportes en Línea', url: 'https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx', motivo: 'su formulario pide resolver un reCAPTCHA' },
-  { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/', motivo: 'su portal exige usuario y clave' },
+  { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/descargarCertificacionPago.jsp', motivo: 'su formulario pide resolver un captcha de imagen' },
 ];
 
 // IDs reales del formulario (ctl00$contenido$... en el HTML de la página),
@@ -31,6 +35,14 @@ function urlAportesEnLinea(base: string, datos: { cedula: string; eps: string; f
     mes: String(datos.mes).padStart(2, '0'),
     anio: String(datos.anio),
   });
+  return `${base}#${params.toString()}`;
+}
+
+// IDs reales del formulario (tipoID, numeroID, ano, mes), confirmados viendo
+// el sitio el 2026-12-16 -- ver asopagos-certificado-autofill.user.js.
+function urlAsopagos(base: string, datos: { cedula: string; mes: number; anio: number }): string {
+  if (!datos.cedula) return base;
+  const params = new URLSearchParams({ cedula: datos.cedula, mes: String(datos.mes).padStart(2, '0'), anio: String(datos.anio) });
   return `${base}#${params.toString()}`;
 }
 
@@ -126,18 +138,26 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
             Subir certificado de ACH SOI a Drive
           </button>
         )}
-        {manualesAMostrar.map((m) => (
-          <a
-            key={m.key}
-            href={m.key === 'aportesenlinea' ? urlAportesEnLinea(m.url, { cedula, eps, fechaExpedicionCedula, mes: periodoMes, anio: periodoAnio }) : m.url}
-            target="_blank"
-            rel="noreferrer"
-            title={m.key === 'aportesenlinea' ? `No se puede automatizar: ${m.motivo}. Con el userscript instalado (ver tools/userscripts), llega con los datos ya puestos.` : `No se puede automatizar: ${m.motivo}`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"
-          >
-            <ExternalLink className="h-3.5 w-3.5" /> Abrir {m.label} (a mano)
-          </a>
-        ))}
+        {manualesAMostrar.map((m) => {
+          const href = m.key === 'aportesenlinea'
+            ? urlAportesEnLinea(m.url, { cedula, eps, fechaExpedicionCedula, mes: periodoMes, anio: periodoAnio })
+            : m.key === 'asopagos'
+              ? urlAsopagos(m.url, { cedula, mes: periodoMes, anio: periodoAnio })
+              : m.url;
+          const tieneAutofill = m.key === 'aportesenlinea' || m.key === 'asopagos';
+          return (
+            <a
+              key={m.key}
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              title={`No se puede automatizar: ${m.motivo}.${tieneAutofill ? ' Con el userscript instalado (ver tools/userscripts), llega con los datos ya puestos.' : ''}`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"
+            >
+              <ExternalLink className="h-3.5 w-3.5" /> Abrir {m.label} (a mano)
+            </a>
+          );
+        })}
       </div>
 
       {subido && (
