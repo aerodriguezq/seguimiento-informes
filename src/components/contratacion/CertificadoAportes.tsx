@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileDown, Loader2 } from 'lucide-react';
 import { contratacionRequest } from './contratacionShared';
-import { datosEpsParaPortal } from '../../../server/contratacion-eps';
+import { datosEpsParaPortal, opcionEpsSoi } from '../../../server/contratacion-eps';
 
 // Certificado de aportes a seguridad social de la persona, para el mes de la
 // cuenta, desde el portal del operador con que pagó la planilla. Ninguno de
@@ -178,7 +178,7 @@ if (typeof window !== 'undefined') {
 // y avisa con el evento "ayudantes-portales". Si a los 2 s no hay marca, se
 // da por no instalado y se muestra cómo instalarlo; si la versión es anterior
 // a la mínima, cómo actualizarlo.
-const VERSION_MINIMA: Record<Operador, string> = { soi: '2.2.0', aportesenlinea: '1.2.0', asopagos: '3.2.0' };
+const VERSION_MINIMA: Record<Operador, string> = { soi: '2.3.0', aportesenlinea: '1.2.0', asopagos: '3.2.0' };
 function versionVieja(instalada: string, minima: string): boolean {
   const a = instalada.split('.').map(Number);
   const b = minima.split('.').map(Number);
@@ -317,6 +317,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   const cedulaDeLaPlanilla = !cedulaFicha && Boolean(planilla?.cedula);
   const epsUsada = eps || planilla?.eps || '';
   const epsDeLaPlanilla = !eps && Boolean(planilla?.eps);
+  const epsEnSoi = epsUsada ? opcionEpsSoi(epsUsada) : null;
   const [anioUsado, mesUsado] = planilla?.periodo ? planilla.periodo.split('-').map(Number) : [periodoAnio, periodoMes];
   const periodoDeLaPlanilla = Boolean(planilla?.periodo) && (anioUsado !== periodoAnio || mesUsado !== periodoMes);
   const datos: DatosConsulta = { cedula: cedulaUsada, eps: epsUsada, mes: mesUsado, anio: anioUsado };
@@ -358,6 +359,14 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
         <div><dt className="inline text-slate-400">Cédula: </dt><dd className="inline font-semibold">{cedulaUsada || 'sin registrar'}</dd>{cedulaDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
         <div><dt className="inline text-slate-400">Período: </dt><dd className="inline font-semibold">{NOMBRES_MES[mesUsado - 1]} {anioUsado}</dd>{periodoDeLaPlanilla && <span className="text-slate-400"> (según la planilla)</span>}</div>
         <div><dt className="inline text-slate-400">EPS: </dt><dd className="inline font-semibold">{epsUsada || 'sin registrar'}</dd>{epsDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
+        {operador === 'soi' && epsUsada && (
+          <div>
+            <dt className="inline text-slate-400">EPS en ACH SOI: </dt>
+            {epsEnSoi
+              ? <dd className="inline font-semibold">«{epsEnSoi}»</dd>
+              : <dd className="inline font-semibold text-amber-700">no está en la lista de ACH SOI: elígela a mano allá</dd>}
+          </div>
+        )}
         {operador && <div><dt className="inline text-slate-400">Operador: </dt><dd className="inline font-semibold">{NOMBRE_OPERADOR[operador]}</dd><span className="text-slate-400">{detectado ? ' (según la planilla)' : ' (elegido a mano)'}</span></div>}
       </dl>
 

@@ -13,35 +13,99 @@ export interface Eps {
   nombre: string; // como se guarda en la ficha del contratista
   codigos: string[]; // el primero es el del régimen contributivo (el de los independientes)
   claves: RegExp[]; // sobre texto normalizado (minúsculas, sin tildes ni puntos)
+  soi: string | null; // la opción EXACTA de ACH SOI (OPCIONES_EPS_SOI); null si SOI no la tiene
 }
 
+// Las opciones de EPS del formulario "Certificado de aportes" de ACH SOI, tal
+// cual se ven (formulario real del 2026-12-14, confirmado con capturas del
+// 2026-12-17). En el HTML algunas traen dos espacios seguidos ("EPS037 -  NUEVA
+// E.P.S"): se comparan con los espacios colapsados, como las muestra Chrome.
+export const OPCIONES_EPS_SOI = [
+  'NO APORTA A SALUD',
+  'CCFC20 - SUBS COMFACHOCO',
+  'CCFC33 - EPS FAMILIAR DE COLOMBIA SAS',
+  'CCFC50 - SUBS COMFAORIENTE',
+  'CCFC55 - PROTEGER EPS S.A.S',
+  'EAS016 - EMPRESAS PUBLICAS DE MEDELLIN',
+  'EAS027 - FONDO DE PASIVO SOCIAL DE FERROCARRILES',
+  'EPS001-ALIANSALUD EPS SA.',
+  'EPS002 - SALUD TOTAL',
+  'EPS005 - SANITAS S.A.',
+  'EPS008 - COMPENSAR',
+  'EPS010 - SURAMERICANA DE SERVICIOS DE SALUD',
+  'EPS012 - COMFENALCO VALLE E.P.S',
+  'EPS017 - FAMISANAR',
+  'EPS018 - S.O.S. E.P.S',
+  'EPS035 - REDSALUD',
+  'EPS037 - NUEVA E.P.S',
+  'EPS040 - SAVIA SALUD EPS',
+  'EPS041- NUEVA EPS CM',
+  'EPS042 - COOSALUD ESS',
+  'EPS046-SALUD MIA EPS',
+  'EPS047 - SALUD BOLIVAR EPS',
+  'EPSC25 - SUBS CAPRESOCA EPS',
+  'EPSC34 - SUBS CAPITAL SALUD EPSS',
+  'EPSC49 - FUNDACIÓN SALUD MÍA EPS',
+  'EPSIC1 - SUBS DUSAKAWI',
+  'EPSIC3 - SUBS ASOC. INDIG. DEL CAUCA A.I.C',
+  'EPSIC4 - SUBS ANAS WAYUU EPS',
+  'EPSIC5 - SUBS MALLAMAS EPSI',
+  'EPSIC6 - SUBS PIJAOSALUD EPSI',
+  'ESSC07 - SUBS ASOC. MUT. SER EMPRESA SOL. ESS',
+  'ESSC18 - EMSSANAR S.A.S.',
+  'ESSC24 - SUBS COOSALUD ESS',
+  'ESSC62-ASMET SALUD EPS',
+  'MIN001 - ADRES',
+  'MIN002 - ADRES - RÉGIMEN EXCEPCIÓN',
+  'MIN004 - ADRES - CONTRIBUCIÓN SOLIDARIA',
+  'MUTUAL SER EPS-S',
+  'RES005-UNIVERSIDAD DEL ATLANTICO',
+  'RES006-UNIVERSIDAD INDUSTRIAL DE SANTANDER',
+  'RES007-UNIVERSIDAD DEL VALLE',
+  'RES008-UNIVERSIDAD NACIONAL DE COLOMBIA',
+  'RES009-UNIVERSIDAD DE CAUCA',
+  'RES010-UNIVERSIDAD DE CARTAGENA',
+  'RES011-UNIVERSIDAD DE ANTIOQUIA',
+  'RES012-UNIVERSIDAD DE CORDOBA',
+  'RES013-UNIVERSIDAD DE NARIÑO',
+  'RES014-UNIVERSIDAD PEDAGOGICA Y TECNOLOGICA DE COLOMBIA - UPTC',
+];
+
+// Los independientes cotizan en el régimen contributivo: cuando SOI tiene la
+// opción contributiva y la subsidiada ("SUBS ..."), va la contributiva.
+
 export const EPS: Eps[] = [
-  { nombre: 'Salud Total', codigos: ['EPS002'], claves: [/salud total/] },
-  { nombre: 'Sura', codigos: ['EPS010'], claves: [/suramericana/, /\beps sura\b/, /^sura$/] },
-  { nombre: 'Nueva EPS', codigos: ['EPS037', 'EPS041'], claves: [/nueva eps/] },
-  { nombre: 'Sanitas', codigos: ['EPS005'], claves: [/sanitas/] },
-  { nombre: 'Compensar', codigos: ['EPS008'], claves: [/compensar/] },
-  { nombre: 'Famisanar', codigos: ['EPS017'], claves: [/famisanar/] },
-  { nombre: 'Coosalud', codigos: ['EPS042', 'ESSC24'], claves: [/coosalud/] },
-  { nombre: 'Mutual Ser', codigos: ['EPS048', 'ESSC07'], claves: [/mutual ser/, /mut ser/] },
-  { nombre: 'Aliansalud', codigos: ['EPS001'], claves: [/aliansalud/] },
-  { nombre: 'SOS', codigos: ['EPS018'], claves: [/\bs ?o ?s eps\b/, /servicio occidental de salud/, /^sos$/] },
-  { nombre: 'Comfenalco Valle', codigos: ['EPS012'], claves: [/comfenalco valle/] },
-  { nombre: 'Savia Salud', codigos: ['EPS040'], claves: [/savia salud/] },
-  { nombre: 'Salud Mía', codigos: ['EPS046', 'EPSC49'], claves: [/salud mia/] },
-  { nombre: 'Salud Bolívar', codigos: ['EPS047'], claves: [/salud bolivar/] },
-  { nombre: 'Capital Salud', codigos: ['EPSC34'], claves: [/capital salud/] },
-  { nombre: 'Emssanar', codigos: ['ESSC18'], claves: [/emssanar/] },
-  { nombre: 'Asmet Salud', codigos: ['ESSC62'], claves: [/asmet salud/] },
-  { nombre: 'Cajacopi', codigos: ['CCF055'], claves: [/cajacopi/] },
-  { nombre: 'Familiar de Colombia', codigos: ['CCFC33'], claves: [/familiar de colombia/] },
-  { nombre: 'Capresoca', codigos: ['EPSC25'], claves: [/capresoca/] },
-  { nombre: 'Comfachocó', codigos: ['CCFC20'], claves: [/comfachoco/] },
-  { nombre: 'Comfaoriente', codigos: ['CCFC50'], claves: [/comfaoriente/] },
-  { nombre: 'Dusakawi', codigos: ['EPSIC1'], claves: [/dusakawi/] },
-  { nombre: 'Anas Wayuu', codigos: ['EPSIC4'], claves: [/anas wayuu/] },
-  { nombre: 'Mallamas', codigos: ['EPSIC5'], claves: [/mallamas/] },
-  { nombre: 'Pijaos Salud', codigos: ['EPSIC6'], claves: [/pijao ?salud/] },
+  { nombre: 'Salud Total', codigos: ['EPS002'], claves: [/salud total/], soi: 'EPS002 - SALUD TOTAL' },
+  { nombre: 'Sura', codigos: ['EPS010'], claves: [/suramericana/, /\beps sura\b/, /^sura$/], soi: 'EPS010 - SURAMERICANA DE SERVICIOS DE SALUD' },
+  { nombre: 'Nueva EPS', codigos: ['EPS037', 'EPS041'], claves: [/nueva eps/], soi: 'EPS037 - NUEVA E.P.S' },
+  { nombre: 'Sanitas', codigos: ['EPS005'], claves: [/sanitas/], soi: 'EPS005 - SANITAS S.A.' },
+  { nombre: 'Compensar', codigos: ['EPS008'], claves: [/compensar/], soi: 'EPS008 - COMPENSAR' },
+  { nombre: 'Famisanar', codigos: ['EPS017'], claves: [/famisanar/], soi: 'EPS017 - FAMISANAR' },
+  { nombre: 'Coosalud', codigos: ['EPS042', 'ESSC24'], claves: [/coosalud/], soi: 'EPS042 - COOSALUD ESS' },
+  { nombre: 'Mutual Ser', codigos: ['EPS048', 'ESSC07'], claves: [/mutual ser/, /mut ser/], soi: 'MUTUAL SER EPS-S' },
+  { nombre: 'Aliansalud', codigos: ['EPS001'], claves: [/aliansalud/], soi: 'EPS001-ALIANSALUD EPS SA.' },
+  { nombre: 'SOS', codigos: ['EPS018'], claves: [/\bs ?o ?s eps\b/, /servicio occidental de salud/, /^sos$/], soi: 'EPS018 - S.O.S. E.P.S' },
+  { nombre: 'Comfenalco Valle', codigos: ['EPS012'], claves: [/comfenalco valle/], soi: 'EPS012 - COMFENALCO VALLE E.P.S' },
+  { nombre: 'Savia Salud', codigos: ['EPS040'], claves: [/savia salud/], soi: 'EPS040 - SAVIA SALUD EPS' },
+  { nombre: 'Salud Mía', codigos: ['EPS046', 'EPSC49'], claves: [/salud mia/], soi: 'EPS046-SALUD MIA EPS' },
+  { nombre: 'Salud Bolívar', codigos: ['EPS047'], claves: [/salud bolivar/], soi: 'EPS047 - SALUD BOLIVAR EPS' },
+  { nombre: 'Capital Salud', codigos: ['EPSC34'], claves: [/capital salud/], soi: 'EPSC34 - SUBS CAPITAL SALUD EPSS' },
+  { nombre: 'Emssanar', codigos: ['ESSC18'], claves: [/emssanar/], soi: 'ESSC18 - EMSSANAR S.A.S.' },
+  { nombre: 'Asmet Salud', codigos: ['ESSC62'], claves: [/asmet salud/], soi: 'ESSC62-ASMET SALUD EPS' },
+  { nombre: 'Cajacopi', codigos: ['CCF055'], claves: [/cajacopi/], soi: null },  // no está en la lista de ACH SOI
+  { nombre: 'Familiar de Colombia', codigos: ['CCFC33'], claves: [/familiar de colombia/], soi: 'CCFC33 - EPS FAMILIAR DE COLOMBIA SAS' },
+  { nombre: 'Capresoca', codigos: ['EPSC25'], claves: [/capresoca/], soi: 'EPSC25 - SUBS CAPRESOCA EPS' },
+  { nombre: 'Comfachocó', codigos: ['CCFC20'], claves: [/comfachoco/], soi: 'CCFC20 - SUBS COMFACHOCO' },
+  { nombre: 'Comfaoriente', codigos: ['CCFC50'], claves: [/comfaoriente/], soi: 'CCFC50 - SUBS COMFAORIENTE' },
+  { nombre: 'Dusakawi', codigos: ['EPSIC1'], claves: [/dusakawi/], soi: 'EPSIC1 - SUBS DUSAKAWI' },
+  { nombre: 'Anas Wayuu', codigos: ['EPSIC4'], claves: [/anas wayuu/], soi: 'EPSIC4 - SUBS ANAS WAYUU EPS' },
+  { nombre: 'Mallamas', codigos: ['EPSIC5'], claves: [/mallamas/], soi: 'EPSIC5 - SUBS MALLAMAS EPSI' },
+  { nombre: 'Pijaos Salud', codigos: ['EPSIC6'], claves: [/pijao ?salud/], soi: 'EPSIC6 - SUBS PIJAOSALUD EPSI' },
+  { nombre: 'Redsalud', codigos: ['EPS035'], claves: [/redsalud/], soi: 'EPS035 - REDSALUD' },
+  { nombre: 'Proteger EPS', codigos: ['CCFC55'], claves: [/proteger eps/], soi: 'CCFC55 - PROTEGER EPS S.A.S' },
+  { nombre: 'AIC', codigos: ['EPSIC3'], claves: [/indig(ena)? del cauca/], soi: 'EPSIC3 - SUBS ASOC. INDIG. DEL CAUCA A.I.C' },
+  { nombre: 'EPM', codigos: ['EAS016'], claves: [/empresas publicas de medellin/], soi: 'EAS016 - EMPRESAS PUBLICAS DE MEDELLIN' },
+  { nombre: 'Ferrocarriles Nacionales', codigos: ['EAS027'], claves: [/pasivo social de ferrocarriles/], soi: 'EAS027 - FONDO DE PASIVO SOCIAL DE FERROCARRILES' },
 ];
 
 const limpio = (texto: string) => normalizeText(texto).replace(/[.]/g, '').replace(/\s+/g, ' ');
@@ -68,9 +132,20 @@ export function epsDePlanilla(textoOcr: string): string | null {
   return encontradas.length === 1 ? encontradas[0].nombre : null;
 }
 
-// Lo que el userscript de ACH SOI necesita para elegir la opción: los códigos
-// (el formulario los muestra al inicio de cada opción) y el nombre.
-export function datosEpsParaPortal(nombre: string): { eps: string; epsCodigos: string[] } {
+const espacios = (texto: string) => texto.replace(/\s+/g, ' ').trim();
+
+// La opción exacta de ACH SOI para la EPS de la persona: la del catálogo o,
+// si en la ficha ya está escrita igual que en SOI, esa misma. null si no hay.
+export function opcionEpsSoi(nombre: string): string | null {
+  const escrita = espacios(nombre).toUpperCase();
+  const igual = OPCIONES_EPS_SOI.find((opcion) => opcion.toUpperCase() === escrita);
+  if (igual) return igual;
+  return epsConocida(nombre)?.soi ?? null;
+}
+
+// Lo que el userscript de ACH SOI necesita para elegir la opción: el nombre
+// EXACTO de la opción (epsSoi) y, de respaldo, los códigos y el nombre.
+export function datosEpsParaPortal(nombre: string): { eps: string; epsCodigos: string[]; epsSoi: string | null } {
   const conocida = epsConocida(nombre);
-  return { eps: conocida?.nombre ?? nombre.trim(), epsCodigos: conocida?.codigos ?? [] };
+  return { eps: conocida?.nombre ?? nombre.trim(), epsCodigos: conocida?.codigos ?? [], epsSoi: opcionEpsSoi(nombre) };
 }

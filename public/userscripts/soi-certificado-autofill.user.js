@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Autocompletar certificado de ACH SOI (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      2.2.0
+// @version      2.3.0
 // @description  Llena cédula, EPS, mes y año en "Certificado de aportes" de ACH SOI y, al descargar el PDF, lo manda a la app para que lo suba a la carpeta de Drive de la cuenta.
 // @match        https://servicio.nuevosoi.com.co/soi/*
 // @match        https://informes-egdn.vercel.app/*
@@ -44,7 +44,7 @@
   // En la app solo se avisa que este ayudante está instalado (la sección
   // "Certificado de aportes" muestra cómo instalarlo si no lo ve).
   if (/^((informes-egdn|seguimiento-informes)\.vercel\.app|localhost(:\d+)?)$/.test(location.host)) {
-    document.documentElement.setAttribute('data-ayudante-soi', '2.2.0');
+    document.documentElement.setAttribute('data-ayudante-soi', '2.3.0');
     window.dispatchEvent(new Event('ayudantes-portales'));
     return;
   }
@@ -159,7 +159,20 @@
   // La EPS: por el código con que empieza cada opción ("EPS002 - ..."); si
   // no, por el nombre, prefiriendo las del régimen contributivo (las "SUBS"
   // son del subsidiado).
+  // Primero la opción con el nombre EXACTO que manda la app (datos.epsSoi,
+  // tomado de la lista de ACH SOI). Si no está, se busca por código y nombre
+  // y el aviso pide revisarla.
+  const textoOpcion = (o) => o.text.replace(/\s+/g, ' ').trim().toUpperCase();
+  function opcionExacta() {
+    const el = campo('administradoraSalud');
+    if (!el || !datos.epsSoi) return null;
+    const buscada = String(datos.epsSoi).replace(/\s+/g, ' ').trim().toUpperCase();
+    return [...el.options].find((o) => textoOpcion(o) === buscada) || null;
+  }
+
   function opcionEps() {
+    const exacta = opcionExacta();
+    if (exacta) return exacta;
     const el = campo('administradoraSalud');
     if (!el) return null;
     const opciones = [...el.options].filter((o) => o.value.trim() && o.value !== '0');
@@ -190,7 +203,7 @@
     const mes = String(Number(datos.mes));
     const okMes = elegir(campo('periodoLiqSaludMes'), [mes, mes.padStart(2, '0')]);
     const okAnio = elegir(campo('periodoLiqSaludAnnio'), [datos.anio]);
-    return { eps: okEps ? eps.textContent.trim() : null, okMes, okAnio };
+    return { eps: okEps ? eps.text.replace(/\s+/g, ' ').trim() : null, exacta: Boolean(eps && eps === opcionExacta()), okMes, okAnio };
   }
 
   const formularioListo = () => campo('administradoraSalud') && campo('numeroDocumentoCotizante');
@@ -200,9 +213,13 @@
     const r = llenar();
     const faltan = [!r.eps && `la EPS ("${datos.eps || 'sin EPS en la app'}")`, !r.okMes && 'el mes', !r.okAnio && 'el año'].filter(Boolean);
     const periodo = `${String(datos.mes).padStart(2, '0')}/${datos.anio}`;
+    // La EPS se eligió, pero no por el nombre exacto: que la persona la revise.
+    const revisarEps = r.eps && !r.exacta
+      ? ` Ojo: no encontré en ACH SOI la EPS exacta${datos.epsSoi ? ` «${datos.epsSoi}»` : ''}; elegí «${r.eps}» por parecido: revísala.`
+      : '';
     aviso(faltan.length
       ? `llené la cédula ${datos.cedula}. Elige a mano ${faltan.join(', ')} y luego «Descargar PDF».`
-      : `listo: cédula ${datos.cedula}, ${r.eps}, ${periodo}. Dale «Descargar PDF» en Certificado de aportes: se sube solo a Drive.`, faltan.length ? 'aviso' : 'ok');
+      : `listo: cédula ${datos.cedula}, ${r.eps}, ${periodo}. Dale «Descargar PDF» en Certificado de aportes: se sube solo a Drive.${revisarEps}`, faltan.length || revisarEps ? 'aviso' : 'ok');
     campo('numeroDocumentoCotizante').scrollIntoView({ block: 'center' });
 
     // Si ACH SOI deja los campos en blanco (al cambiar de pestaña dentro de
