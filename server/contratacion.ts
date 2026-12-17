@@ -3,13 +3,14 @@ import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from '
 import { CAMPO_CUENTA_LABEL, CHECKLIST_CONTRATISTA, COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
 import { readSheetsToken } from './google-oauth.js';
 import { getSheetValues, getSpreadsheetInfo } from './google-sheets.js';
-import { getDriveAccessToken, uploadDriveFile } from './google-drive.js';
+import { getDriveAccessToken } from './google-drive.js';
 import {
-  DriveError, descargarParaVer, esCarpeta, extraerTexto, idDeEnlaceDrive, listarArchivos, mensajeDeLectura, metadatos, sePuedeLeer, sePuedeVer,
+  DriveError, descargarParaVer, esCarpeta, extraerTexto, guardarEnCarpeta, idDeEnlaceDrive, listarArchivos, mensajeDeLectura, metadatos, sePuedeLeer, sePuedeVer,
   type ArchivoDrive,
 } from './contratacion-documentos.js';
-import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, clasificarDocumento, contieneCedula, identificarOperadorPlanilla } from './contratacion-documentos-tipos.js';
+import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, clasificarDocumento, contieneCedula, revisarPlanilla } from './contratacion-documentos-tipos.js';
 import { CertificadoError, descargarCertificadoSOI } from './contratacion-certificados.js';
+import { epsDePlanilla } from './contratacion-eps.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -600,12 +601,13 @@ export async function handleContratacion(
       const cuentaId = parseId(data.cuentaId, 'La cuenta de cobro');
       const [contratista] = await fetchContratistas(sql, await projectOfContratista(sql, contratistaId), contratistaId);
       await assertProject(Number(contratista.projectId));
+      const [deLaCuenta] = (await sql`SELECT 1 FROM cuentas_cobro WHERE cuenta_id = ${cuentaId} AND contratista_id = ${contratistaId}`) as any[];
+      if (!deLaCuenta) throw new HttpError(400, 'Esa cuenta de cobro no es de este contratista.');
       const portal = text(data.portal);
       const mes = parseId(data.mes, 'El mes');
       const anio = parseId(data.anio, 'El año');
       if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
       if (!contratista.cedula) throw new HttpError(400, 'Esta persona no tiene número de cédula registrado.');
-      if (!contratista.eps) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista).');
       if (portal !== 'soi') throw new HttpError(400, 'Portal no soportado.');
       const [vinculo] = (await sql`
         SELECT drive_id AS "driveId", es_carpeta AS "esCarpeta" FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}
@@ -613,18 +615,32 @@ export async function handleContratacion(
       if (!vinculo || !vinculo.esCarpeta) {
         throw new HttpError(400, 'Esta cuenta no tiene una carpeta de Drive vinculada (pestaña Documentos) -- vincúlala antes de subir el certificado.');
       }
-      const datosCertificado = {
-        tipoDocumento: 'Cédula de ciudadanía',
-        numeroDocumento: String(contratista.cedula),
-        eps: String(contratista.eps),
-        mes, anio,
-      };
-      try {
-        const { contenido, nombreArchivo } = await descargarCertificadoSOI(datosCertificado);
+      const nombreArchivo = nombreCertificado(String(contratista.cedula), anio, mes);
+      const subir = async (contenido: Buffer, detalle: string) => {
         const { token } = await cuentaDeGoogleConectada(sql, request);
-        const subido = await uploadDriveFile(token, vinculo.driveId, nombreArchivo, 'application/pdf', contenido.toString('base64'));
-        await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `Subió a Drive el certificado de aportes de ACH SOI: «${nombreArchivo}»` }]);
-        return ok({ nombreArchivo, enlace: subido.webViewLink });
+        const subido = await guardarEnCarpeta(token, vinculo.driveId, nombreArchivo, contenido);
+        await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `${detalle}: «${nombreArchivo}»` }]);
+        return ok({ nombreArchivo, enlace: subido.webViewLink, reemplazado: subido.reemplazado });
+      };
+
+      // El PDF lo descargó la persona en ACH SOI (en su navegador, con el
+      // userscript soi-certificado-autofill.user.js) y la pestaña de la app
+      // lo manda aquí: ver recibirCertificado en CertificadoAportes.tsx.
+      if (data.archivoBase64 !== undefined) {
+        const contenido = Buffer.from(String(data.archivoBase64), 'base64');
+        if (contenido.length > MAX_CERTIFICADO) throw new HttpError(413, 'El certificado pesa más de 3 MB.');
+        if (contenido.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Lo que llegó de ACH SOI no es un PDF.');
+        return await subir(contenido, 'Subió a Drive el certificado de aportes descargado de ACH SOI');
+      }
+
+      // Consulta desde el servidor (hoy ACH SOI la bloquea, ver
+      // contratacion-certificados.ts). Sin EPS en la ficha, se usa la de la
+      // planilla ya leída de esta cuenta.
+      const eps = contratista.eps || (await epsDeLaPlanilla(sql, cuentaId));
+      if (!eps) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista) y no se pudo leer de la planilla.');
+      try {
+        const { contenido } = await descargarCertificadoSOI({ tipoDocumento: 'Cédula de ciudadanía', numeroDocumento: String(contratista.cedula), eps: String(eps), mes, anio });
+        return await subir(contenido, 'Subió a Drive el certificado de aportes de ACH SOI');
       } catch (certError) {
         if (certError instanceof CertificadoError) {
           return response.status(502).json({ data: null, meta: { enlaceManual: certError.enlaceManual }, errors: [certError.message] });
@@ -934,8 +950,27 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
       cedula_encontrada AS "cedulaEncontrada", error, texto, LEFT(texto, 300) AS extracto
     FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY nombre
   `) as any[];
+  const [cuenta] = (await sql`
+    SELECT TO_CHAR(cc.periodo, 'YYYY-MM-DD') AS periodo, c.eps FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id
+    WHERE cc.cuenta_id = ${cuentaId}
+  `) as any[];
+  // Lo ya leído se vuelve a clasificar con las reglas vigentes (el texto del
+  // OCR está guardado): así una mejora de las reglas corrige también las
+  // cuentas viejas, sin volver a pasar los archivos por OCR.
+  for (const row of rows) {
+    if (row.tipoOcr === null || !row.texto) continue;
+    const actual = clasificarDocumento(row.texto, row.nombre);
+    if (actual === row.tipoOcr) continue;
+    row.tipoOcr = actual;
+    await sql`UPDATE cuenta_cobro_documentos SET tipo = ${actual} WHERE cuenta_id = ${cuentaId} AND file_id = ${row.fileId}`;
+  }
   const documentos = rows.map((row) => {
     const tipo = row.tipoManual ?? row.tipoOcr;
+    // La planilla (y el certificado de aportes) se revisan frente a la cuenta:
+    // operador, si está pagada, período y EPS (ver revisarPlanilla).
+    const revision = TIPOS_DE_APORTES.includes(tipo) && row.texto
+      ? revisarPlanilla(row.texto, { periodo: cuenta?.periodo ?? null, epsPersona: cuenta?.eps || null })
+      : null;
     return {
       fileId: row.fileId,
       nombre: row.nombre,
@@ -949,12 +984,51 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
       cedulaEncontrada: row.cedulaEncontrada,
       error: row.error,
       extracto: row.extracto,
-      operadorPlanilla: tipo === 'Planilla de seguridad social' ? identificarOperadorPlanilla(row.texto ?? '') : null,
+      operadorPlanilla: revision?.operador ?? null,
+      periodoPlanilla: revision?.periodo ?? null,
+      epsPlanilla: revision?.eps ?? null,
+      clasePlanilla: revision?.clase ?? null,
+      alertas: revision?.alertas ?? [],
       sePuedeVer: sePuedeVer(row.mimeType),
     };
   });
-  return { vinculo: vinculo ?? null, documentos, pendientes: documentos.filter((doc) => !doc.leido).length };
+  return { vinculo: vinculo ?? null, documentos, planilla: resumenPlanilla(documentos), pendientes: documentos.filter((doc) => !doc.leido).length };
 };
+
+const TIPOS_DE_APORTES: (string | null)[] = ['Planilla de seguridad social', 'Certificado de aportes'];
+
+const MAX_CERTIFICADO = 3 * 1024 * 1024;
+
+const nombreCertificado = (cedula: string, anio: number, mes: number) => `certificado-soi-${cedula}-${anio}-${String(mes).padStart(2, '0')}.pdf`;
+
+async function epsDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<string | null> {
+  const rows = (await sql`
+    SELECT texto FROM cuenta_cobro_documentos
+    WHERE cuenta_id = ${cuentaId} AND COALESCE(tipo_manual, tipo) = 'Planilla de seguridad social' AND texto <> ''
+  `) as any[];
+  const eps = [...new Set(rows.map((row) => epsDePlanilla(row.texto)).filter(Boolean))];
+  return eps.length === 1 ? eps[0] : null;
+}
+
+// Lo que la planilla de la cuenta dice para pedir el certificado de aportes:
+// operador, período de salud y EPS -- solo si todas las planillas coinciden
+// (si no, no se adivina). Cuentan las pagadas; si solo hay la liquidación
+// sin pagar, igual sirve para saber operador, período y EPS.
+function resumenPlanilla(documentos: { tipo: string | null; clasePlanilla: string | null; operadorPlanilla: string | null; periodoPlanilla: string | null; epsPlanilla: string | null }[]) {
+  const todas = documentos.filter((doc) => doc.tipo === 'Planilla de seguridad social');
+  const pagadas = todas.filter((doc) => doc.clasePlanilla !== 'liquidacion');
+  const planillas = pagadas.length ? pagadas : todas;
+  if (!planillas.length) return null;
+  const comun = (valores: (string | null)[]) => {
+    const distintos = [...new Set(valores.filter(Boolean))];
+    return distintos.length === 1 ? distintos[0] : null;
+  };
+  return {
+    operador: comun(planillas.map((doc) => doc.operadorPlanilla)),
+    periodo: comun(planillas.map((doc) => doc.periodoPlanilla)),
+    eps: comun(planillas.map((doc) => doc.epsPlanilla)),
+  };
+}
 
 function errorDeEnlace(error: unknown, email: string): never {
   if (error instanceof DriveError && [403, 404].includes(error.status)) {

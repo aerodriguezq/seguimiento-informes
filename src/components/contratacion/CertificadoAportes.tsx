@@ -1,124 +1,226 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ExternalLink, FileDown, Loader2 } from 'lucide-react';
 import { contratacionRequest } from './contratacionShared';
+import { datosEpsParaPortal } from '../../../server/contratacion-eps';
 
-// Solo ACH SOI se puede consultar en automático (probado con datos reales).
-// Los otros dos exigen algo que un servidor no puede resolver solo, así que
-// quedan como enlace directo para hacerlo a mano:
-// - Aportes en Línea: su formulario de "Generar certificado" tiene reCAPTCHA
-//   (confirmado el 2026-12-16 viendo el sitio real -- antes no se veía en el
-//   HTML crudo que se había revisado). Para no hacerle teclear todo, el
-//   enlace lleva los datos en el fragmento (#...) de la URL -- nunca llegan
-//   al servidor de Aportes en Línea -- y, con el userscript de
-//   tools/userscripts/aportes-en-linea-autofill.user.js instalado (una sola
-//   vez, en Tampermonkey), los deja ya puestos en el formulario: solo falta
-//   el reCAPTCHA y el botón "Generar certificado".
-// - Asopagos: su certificado de pago (descargarCertificacionPago.jsp) no
-//   pide login -- eso solo hace falta para "Paga tu planilla" y otras
-//   funciones (ver asopagos-login-autofill.user.js) -- pero sí pide
-//   resolver un captcha de imagen propio (confirmado el 2026-12-16 viendo
-//   el formulario real). Ese formulario solo carga bien si se llega por la
-//   portada (entrar directo a la URL del .jsp hace que el sitio redirija de
-//   vuelta a la portada), y Tampermonkey no corre ningún script en esa
-//   portada (confirmado en vivo: su propio ícono dice "no hay ningún script
-//   en ejecución" ahí, aunque sí corre dentro del formulario) -- por eso los
-//   datos no pueden pasar por el fragmento de la URL ni por GM_setValue/
-//   GM_getValue. En vez de eso usan window.name: se abre la pestaña con
-//   `abrirAsopagos` (más abajo) y se le pone el dato en `window.name` ANTES
-//   de navegarla -- eso sobrevive a cualquier redirección dentro de la misma
-//   pestaña, sin depender de que corra ningún script ahí. El formulario
-//   (ver asopagos-certificado-autofill.user.js) lo lee con `window.top.name`
-//   -- válido porque está en el mismo origen que la portada.
-const MANUALES: { key: string; label: string; url: string; motivo: string }[] = [
-  { key: 'aportesenlinea', label: 'Aportes en Línea', url: 'https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx', motivo: 'su formulario pide resolver un reCAPTCHA' },
-  { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/', motivo: 'su formulario pide resolver un captcha de imagen' },
-];
+// Certificado de aportes a seguridad social de la persona, para el mes de la
+// cuenta, desde el portal del operador con que pagó la planilla. Ninguno de
+// los tres se puede consultar ya desde el servidor:
+// - ACH SOI: desde el 2026-12-16 pide verificar el navegador (Radware).
+// - Aportes en Línea: su formulario tiene reCAPTCHA.
+// - Asopagos: su formulario tiene un captcha de imagen.
+// Por eso cada botón abre el portal en el navegador de la persona y, con los
+// userscripts de tools/userscripts instalados (Tampermonkey, una sola vez),
+// el formulario queda lleno. En ACH SOI además, al descargar el PDF, el
+// userscript se lo devuelve a esta pestaña y la app lo sube sola a la
+// carpeta de Drive de la cuenta (recibirCertificado, más abajo).
+//
+// Cómo viajan los datos a cada portal:
+// - ACH SOI y Asopagos: por window.name. Se abre la pestaña vacía, se le pone
+//   el dato y luego se navega: window.name sobrevive a las redirecciones
+//   dentro de la misma pestaña (la verificación de SOI, la portada de
+//   Asopagos), sin depender de que corra ningún script ahí.
+// - Aportes en Línea: en el fragmento de la URL (#...), que nunca llega a su
+//   servidor.
 
-// ACH SOI: desde el 2026-12-16 su sitio pide verificar el navegador
-// (Radware) y la consulta automática ya no pasa. Se abre en el navegador de
-// la persona -- ahí la verificación pasa sola -- con los datos en
-// window.name, que sobrevive a la recarga que hace esa verificación dentro
-// de la misma pestaña. Con soi-certificado-autofill.user.js instalado
-// (Tampermonkey), el formulario de "Certificado de aportes" queda lleno:
-// solo falta el botón para descargar el PDF.
 const SOI_URL = 'https://servicio.nuevosoi.com.co/soi/consultarplanillas.do';
+const SOI_ORIGEN = 'https://servicio.nuevosoi.com.co';
+const ASOPAGOS_URL = 'https://www.enlace-apb.com/interssi/';
+const APORTES_URL = 'https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx';
 
-function abrirSOI(datos: { cedula: string; eps: string; mes: number; anio: number }) {
-  const payload = JSON.stringify({ app: 'seguimiento-informes', portal: 'soi', cedula: datos.cedula, eps: datos.eps, mes: String(datos.mes), anio: String(datos.anio) });
+export const EVENTO_CERTIFICADO = 'contratacion:certificado-subido';
+export const EVENTO_DOCUMENTOS = 'contratacion:documentos-actualizados';
+
+export interface ResumenPlanilla { operador: string | null; periodo: string | null; eps: string | null }
+export interface CertificadoSubido { cuentaId: string; ok: boolean; nombreArchivo?: string; enlace?: string | null; mensaje?: string }
+
+type Operador = 'soi' | 'aportesenlinea' | 'asopagos';
+const NOMBRE_OPERADOR: Record<Operador, string> = { soi: 'ACH SOI', aportesenlinea: 'Aportes en Línea', asopagos: 'Asopagos' };
+const OPERADORES: Operador[] = ['soi', 'aportesenlinea', 'asopagos'];
+
+interface DatosConsulta { cedula: string; eps: string; mes: number; anio: number }
+
+// Certificados de SOI que esta pestaña está esperando: token → a qué cuenta
+// subirlo. En sessionStorage para que sobreviva si la persona recarga la app
+// mientras está en ACH SOI.
+interface Pendiente { contratistaId: string; cuentaId: string; cedula: string; creado: number }
+const PENDIENTES_KEY = 'certificadosSoiPendientes';
+const VIGENCIA_MS = 3 * 60 * 60 * 1000;
+
+function leerPendientes(): Record<string, Pendiente> {
+  try {
+    const todos = JSON.parse(sessionStorage.getItem(PENDIENTES_KEY) || '{}') as Record<string, Pendiente>;
+    return Object.fromEntries(Object.entries(todos).filter(([, p]) => Date.now() - p.creado < VIGENCIA_MS));
+  } catch {
+    return {};
+  }
+}
+
+function guardarPendientes(pendientes: Record<string, Pendiente>) {
+  try { sessionStorage.setItem(PENDIENTES_KEY, JSON.stringify(pendientes)); } catch { /* sin sessionStorage solo se pierde si se recarga */ }
+}
+
+const nuevoToken = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+
+function abrirConNombre(url: string, nombre: string) {
   const ventana = window.open('', '_blank');
   if (!ventana) {
-    window.open(SOI_URL, '_blank', 'noreferrer');
+    window.open(url, '_blank', 'noreferrer');
     return;
   }
-  ventana.name = payload;
-  ventana.location.href = SOI_URL;
+  ventana.name = nombre;
+  ventana.location.href = url;
 }
 
-function abrirAsopagos(datos: { cedula: string; mes: number; anio: number }) {
-  const payload = JSON.stringify({ cedula: datos.cedula, mes: String(datos.mes).padStart(2, '0'), anio: String(datos.anio) });
-  const ventana = window.open('', '_blank');
-  if (!ventana) {
-    window.open('https://www.enlace-apb.com/interssi/', '_blank', 'noreferrer');
+function abrirSOI(datos: DatosConsulta, destino: { contratistaId: string; cuentaId: string }) {
+  const token = nuevoToken();
+  guardarPendientes({ ...leerPendientes(), [token]: { ...destino, cedula: datos.cedula, creado: Date.now() } });
+  abrirConNombre(SOI_URL, JSON.stringify({
+    app: 'seguimiento-informes', portal: 'soi', version: 2,
+    cedula: datos.cedula, ...datosEpsParaPortal(datos.eps), mes: String(datos.mes), anio: String(datos.anio),
+    token, origen: window.location.origin,
+  }));
+}
+
+function abrirAsopagos(datos: DatosConsulta) {
+  abrirConNombre(ASOPAGOS_URL, JSON.stringify({ cedula: datos.cedula, mes: String(datos.mes).padStart(2, '0'), anio: String(datos.anio) }));
+}
+
+// Lleva lo que haya: sin EPS o sin fecha de expedición igual se llenan la
+// cédula y el período. El mes va sin cero: las opciones del formulario real
+// son "1".."12" (se ven "01".."12").
+function urlAportesEnLinea(datos: DatosConsulta & { fechaExpedicionCedula: string | null }): string {
+  const params = new URLSearchParams();
+  if (datos.cedula) params.set('cedula', datos.cedula);
+  if (datos.eps) params.set('eps', datos.eps);
+  if (datos.fechaExpedicionCedula) params.set('fechaExp', datos.fechaExpedicionCedula.replace(/-/g, '/')); // AAAA/MM/DD
+  params.set('mes', String(datos.mes));
+  params.set('anio', String(datos.anio));
+  return `${APORTES_URL}#${params.toString()}`;
+}
+
+function aBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binario = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binario += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binario);
+}
+
+// El userscript de ACH SOI manda aquí el PDF que la persona descargó. Solo
+// se acepta de ACH SOI y con un token que esta pestaña generó al abrirlo.
+async function recibirCertificado(event: MessageEvent) {
+  if (event.origin !== SOI_ORIGEN) return;
+  const datos = event.data;
+  if (!datos || datos.app !== 'seguimiento-informes' || datos.tipo !== 'certificado-pdf' || typeof datos.token !== 'string') return;
+  const responder = (respuesta: Record<string, unknown>) => {
+    (event.source as Window | null)?.postMessage({ app: 'seguimiento-informes', tipo: 'certificado-resultado', token: datos.token, ...respuesta }, event.origin);
+  };
+  const pendientes = leerPendientes();
+  const pendiente = pendientes[datos.token];
+  if (!pendiente) {
+    responder({ ok: false, mensaje: 'La app ya no esperaba este certificado (¿se abrió desde otra pestaña o pasaron más de 3 horas?). Súbelo a mano a la carpeta de Drive de la cuenta.' });
     return;
   }
-  ventana.name = payload;
-  ventana.location.href = 'https://www.enlace-apb.com/interssi/';
+  const avisar = (detalle: Omit<CertificadoSubido, 'cuentaId'>) => {
+    window.dispatchEvent(new CustomEvent<CertificadoSubido>(EVENTO_CERTIFICADO, { detail: { cuentaId: pendiente.cuentaId, ...detalle } }));
+  };
+  const cedula = String(datos.cedula ?? '').replace(/\D/g, '');
+  const mes = Number(datos.mes);
+  const anio = Number(datos.anio);
+  if (!(datos.pdf instanceof ArrayBuffer) || !mes || !anio) {
+    responder({ ok: false, mensaje: 'No llegó el PDF completo.' });
+    return;
+  }
+  if (cedula && cedula !== pendiente.cedula.replace(/\D/g, '')) {
+    const mensaje = `El certificado es de la cédula ${cedula}, no de la persona de esta cuenta (${pendiente.cedula}). No se subió.`;
+    responder({ ok: false, mensaje });
+    avisar({ ok: false, mensaje });
+    return;
+  }
+  responder({ estado: 'subiendo' });
+  try {
+    const resultado = await contratacionRequest<{ nombreArchivo: string; enlace: string | null; reemplazado: boolean }>('POST', {}, {
+      kind: 'contratacionCertificado',
+      data: { contratistaId: pendiente.contratistaId, cuentaId: pendiente.cuentaId, portal: 'soi', mes, anio, archivoBase64: aBase64(datos.pdf) },
+    });
+    delete pendientes[datos.token];
+    guardarPendientes(pendientes);
+    responder({ ok: true, nombreArchivo: resultado.nombreArchivo, enlace: resultado.enlace, reemplazado: resultado.reemplazado });
+    avisar({ ok: true, nombreArchivo: resultado.nombreArchivo, enlace: resultado.enlace });
+  } catch (error) {
+    const mensaje = error instanceof Error ? error.message : 'No fue posible subirlo a Drive.';
+    responder({ ok: false, mensaje });
+    avisar({ ok: false, mensaje });
+  }
 }
 
-// IDs reales del formulario (ctl00$contenido$... en el HTML de la página),
-// confirmados viendo el sitio el 2026-12-16 -- ver el userscript para cómo
-// se usan.
-function urlAportesEnLinea(base: string, datos: { cedula: string; eps: string; fechaExpedicionCedula: string | null; mes: number; anio: number }): string {
-  if (!datos.cedula || !datos.eps || !datos.fechaExpedicionCedula) return base;
-  const params = new URLSearchParams({
-    cedula: datos.cedula,
-    eps: datos.eps,
-    fechaExp: datos.fechaExpedicionCedula.replace(/-/g, '/'), // DB: YYYY-MM-DD -> el campo pide AAAA/MM/DD
-    mes: String(datos.mes).padStart(2, '0'),
-    anio: String(datos.anio),
-  });
-  return `${base}#${params.toString()}`;
-}
+// Se escucha mientras la app esté abierta (no solo mientras se ve la
+// cuenta): la persona puede seguir navegando mientras descarga en ACH SOI.
+if (typeof window !== 'undefined') window.addEventListener('message', (event) => { void recibirCertificado(event); });
 
-interface DocumentoPlanilla { tipo: string | null; operadorPlanilla: string | null }
-interface EstadoDocumentos { documentos: DocumentoPlanilla[] }
+const NOMBRES_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 interface CertificadoAportesProps {
   contratistaId: string;
-  cuentaId: string; // para leer con qué operador se identificó la planilla ya subida (Documentos), y para saber a qué carpeta de Drive subir el certificado
+  cuentaId: string;
   cedula: string;
   eps: string;
   fechaExpedicionCedula: string | null;
   mes: string; // para el aria-label, p.ej. "diciembre 2026"
-  periodoMes: number; // 1-12
+  periodoMes: number; // 1-12, el de la cuenta
   periodoAnio: number;
   canUsar: boolean;
 }
 
-// Consulta en vivo el certificado de aportes a seguridad social de la
-// persona desde ACH SOI y lo sube a la carpeta de Drive ya vinculada a esta
-// cuenta de cobro (no se descarga al navegador) -- el único de los tres
-// operadores de PILA que se puede automatizar. Si la planilla que ya se
-// subió en Documentos quedó identificada con otro operador, se ofrece su
-// enlace directo en vez del botón.
 export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contratistaId, cuentaId, cedula, eps, fechaExpedicionCedula, mes, periodoMes, periodoAnio, canUsar }) => {
-  const [operador, setOperador] = useState<string | null | undefined>(undefined); // undefined = aún sin cargar
+  const [planilla, setPlanilla] = useState<ResumenPlanilla | null | undefined>(undefined); // undefined = aún sin cargar
+  const [verTodos, setVerTodos] = useState(false);
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<{ mensaje: string; enlaceManual: string | null } | null>(null);
   const [subido, setSubido] = useState<{ nombreArchivo: string; enlace: string | null } | null>(null);
+  const [esperando, setEsperando] = useState(false);
 
   useEffect(() => {
     let vivo = true;
-    contratacionRequest<EstadoDocumentos>('GET', { kind: 'contratacionDocumentos', cuentaId })
-      .then((data) => {
-        if (!vivo) return;
-        const planillas = data.documentos.filter((d) => d.tipo === 'Planilla de seguridad social' && d.operadorPlanilla);
-        const operadores = [...new Set(planillas.map((d) => d.operadorPlanilla))];
-        setOperador(operadores.length === 1 ? operadores[0] : null);
-      })
-      .catch(() => { if (vivo) setOperador(null); });
-    return () => { vivo = false; };
+    contratacionRequest<{ planilla: ResumenPlanilla | null }>('GET', { kind: 'contratacionDocumentos', cuentaId })
+      .then((data) => { if (vivo) setPlanilla(data.planilla ?? null); })
+      .catch(() => { if (vivo) setPlanilla(null); });
+    const alActualizar = (e: Event) => {
+      const detalle = (e as CustomEvent<{ cuentaId: string; planilla: ResumenPlanilla | null }>).detail;
+      if (detalle.cuentaId === cuentaId) setPlanilla(detalle.planilla);
+    };
+    const alSubir = (e: Event) => {
+      const detalle = (e as CustomEvent<CertificadoSubido>).detail;
+      if (detalle.cuentaId !== cuentaId) return;
+      setEsperando(false);
+      if (detalle.ok) {
+        setError(null);
+        setSubido({ nombreArchivo: detalle.nombreArchivo ?? '', enlace: detalle.enlace ?? null });
+      } else {
+        setError({ mensaje: detalle.mensaje ?? 'No fue posible subirlo a Drive.', enlaceManual: null });
+      }
+    };
+    window.addEventListener(EVENTO_DOCUMENTOS, alActualizar);
+    window.addEventListener(EVENTO_CERTIFICADO, alSubir);
+    return () => {
+      vivo = false;
+      window.removeEventListener(EVENTO_DOCUMENTOS, alActualizar);
+      window.removeEventListener(EVENTO_CERTIFICADO, alSubir);
+    };
   }, [cuentaId]);
+
+  if (!canUsar) return null;
+
+  // EPS y período: los de la ficha y la cuenta, o los que dice la planilla
+  // ya leída (la mayoría del personal no tiene la EPS en la ficha, y la
+  // planilla de la cuenta suele ser del mes anterior: mes vencido).
+  const epsUsada = eps || planilla?.eps || '';
+  const epsDeLaPlanilla = !eps && Boolean(planilla?.eps);
+  const [anioUsado, mesUsado] = planilla?.periodo ? planilla.periodo.split('-').map(Number) : [periodoAnio, periodoMes];
+  const periodoDeLaPlanilla = Boolean(planilla?.periodo) && (anioUsado !== periodoAnio || mesUsado !== periodoMes);
+  const datos: DatosConsulta = { cedula, eps: epsUsada, mes: mesUsado, anio: anioUsado };
+  const operador = (OPERADORES as string[]).includes(planilla?.operador ?? '') ? (planilla!.operador as Operador) : null;
+  const mostrados = operador && !verTodos ? [operador] : OPERADORES;
 
   const subirSOI = async () => {
     setCargando(true);
@@ -128,7 +230,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
       const response = await fetch('/api/catalogs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'contratacionCertificado', data: { contratistaId, cuentaId, portal: 'soi', mes: periodoMes, anio: periodoAnio } }),
+        body: JSON.stringify({ kind: 'contratacionCertificado', data: { contratistaId, cuentaId, portal: 'soi', mes: mesUsado, anio: anioUsado } }),
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok) {
@@ -143,70 +245,67 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
     }
   };
 
-  if (!canUsar) return null;
+  const abrir = (op: Operador) => {
+    setError(null);
+    setSubido(null);
+    if (op === 'soi') {
+      abrirSOI(datos, { contratistaId, cuentaId });
+      setEsperando(true);
+    } else if (op === 'asopagos') {
+      abrirAsopagos(datos);
+    } else {
+      window.open(urlAportesEnLinea({ ...datos, fechaExpedicionCedula }), '_blank', 'noreferrer');
+    }
+  };
 
-  const manualDetectado = MANUALES.find((m) => m.key === operador);
-  // Si el OCR identificó con cuál de los tres operadores quedó la planilla
-  // (SOI, Aportes en Línea o Asopagos), se muestra solo el botón/enlace de
-  // ese -- nunca los otros dos, que no le sirven a esta persona. Sin un
-  // operador identificado, se ofrecen los tres.
-  const mostrarBotonSOI = !manualDetectado;
-  const manualesAMostrar = manualDetectado ? [manualDetectado] : operador === 'soi' ? [] : MANUALES;
+  const BOTON_PRINCIPAL = 'inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px]! font-bold! text-white hover:bg-blue-700';
+  const BOTON = 'inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50 disabled:opacity-50';
+  const faltaParaAportes = [!epsUsada && 'la EPS', !fechaExpedicionCedula && 'la fecha de expedición de la cédula'].filter(Boolean);
 
   return (
     <section className="mt-4 border-t border-blue-100 pt-3" aria-label={`Certificado de aportes de ${mes}`}>
       <h5 className="flex items-center gap-1.5 text-[13px] font-semibold text-[#1a7fe0]"><FileDown className="h-4 w-4" /> Certificado de aportes</h5>
       <p className="mt-1 text-[11px] text-slate-500">
-        {mostrarBotonSOI
-          ? 'ACH SOI pide verificar el navegador y ya no deja consultar en automático: «Abrir ACH SOI» lo abre con la cédula, la EPS y el mes de esta cuenta ya puestos (con el userscript instalado). Descarga el PDF y súbelo a la carpeta de Drive de esta cuenta.'
-          : 'Con la cédula y la EPS de la persona (pestaña Datos del contratista), para el mes de esta cuenta.'}
-        {manualDetectado && ` Identificado por la planilla subida en Documentos: ${manualDetectado.label}.`}
+        Se abre el portal con los datos ya puestos (con los userscripts instalados).
+        {(!operador || mostrados.includes('soi')) && ' En ACH SOI, al descargar el PDF se sube solo a la carpeta de Drive de esta cuenta.'}
       </p>
+      <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-600">
+        <div><dt className="inline text-slate-400">Período: </dt><dd className="inline font-semibold">{NOMBRES_MES[mesUsado - 1]} {anioUsado}</dd>{periodoDeLaPlanilla && <span className="text-slate-400"> (según la planilla)</span>}</div>
+        <div><dt className="inline text-slate-400">EPS: </dt><dd className="inline font-semibold">{epsUsada || 'sin registrar'}</dd>{epsDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
+        {operador && <div><dt className="inline text-slate-400">Operador: </dt><dd className="inline font-semibold">{NOMBRE_OPERADOR[operador]}</dd><span className="text-slate-400"> (según la planilla)</span></div>}
+      </dl>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        {mostrarBotonSOI && (
-          <button
-            type="button"
-            onClick={() => abrirSOI({ cedula, eps, mes: periodoMes, anio: periodoAnio })}
-            title="Abre ACH SOI en otra pestaña. Con el userscript instalado (ver tools/userscripts), llega con la cédula, la EPS y el período ya puestos: solo falta descargar el PDF."
-            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px]! font-bold! text-white hover:bg-blue-700"
-          >
-            <ExternalLink className="h-3.5 w-3.5" /> Abrir ACH SOI (a mano)
+        {mostrados.map((op) => (
+          <button key={op} type="button" onClick={() => abrir(op)} className={op === mostrados[0] ? BOTON_PRINCIPAL : BOTON}
+            title={op === 'soi' ? 'Abre ACH SOI con la cédula, la EPS y el período puestos. Al descargar el PDF, se sube solo a Drive.' : op === 'aportesenlinea' ? 'Abre Aportes en Línea con los datos puestos; falta resolver el reCAPTCHA.' : 'Abre Asopagos con los datos puestos; falta resolver el captcha de imagen.'}>
+            <ExternalLink className="h-3.5 w-3.5" /> Abrir {NOMBRE_OPERADOR[op]}
+          </button>
+        ))}
+        {operador && (
+          <button type="button" onClick={() => setVerTodos((v) => !v)} className="text-[11px]! font-semibold! text-blue-700 hover:underline">
+            {verTodos ? 'Solo el de la planilla' : 'Otro operador'}
           </button>
         )}
-        {mostrarBotonSOI && (
-          <button
-            type="button"
-            onClick={() => void subirSOI()}
-            disabled={cargando}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50 disabled:opacity-50"
-          >
+        {mostrados.includes('soi') && (
+          <button type="button" onClick={() => void subirSOI()} disabled={cargando} className={BOTON} title="Consulta ACH SOI desde el servidor. Hoy su verificación de navegador casi siempre lo impide.">
             {cargando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
-            Intentar subirlo a Drive en automático
+            Intentar en automático
           </button>
         )}
-        {manualesAMostrar.map((m) => {
-          const tieneAutofill = m.key === 'aportesenlinea' || m.key === 'asopagos';
-          const title = `No se puede automatizar: ${m.motivo}.${tieneAutofill ? ' Con el userscript instalado (ver tools/userscripts), llega con los datos ya puestos.' : ''}`;
-          const className = 'inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50';
-          if (m.key === 'asopagos') {
-            return (
-              <button key={m.key} type="button" onClick={() => abrirAsopagos({ cedula, mes: periodoMes, anio: periodoAnio })} title={title} className={className}>
-                <ExternalLink className="h-3.5 w-3.5" /> Abrir {m.label} (a mano)
-              </button>
-            );
-          }
-          const href = m.key === 'aportesenlinea' ? urlAportesEnLinea(m.url, { cedula, eps, fechaExpedicionCedula, mes: periodoMes, anio: periodoAnio }) : m.url;
-          return (
-            <a key={m.key} href={href} target="_blank" rel="noreferrer" title={title} className={className}>
-              <ExternalLink className="h-3.5 w-3.5" /> Abrir {m.label} (a mano)
-            </a>
-          );
-        })}
       </div>
+      {mostrados.includes('aportesenlinea') && faltaParaAportes.length > 0 && (
+        <p className="mt-1.5 text-[11px] text-amber-700">Para Aportes en Línea falta {faltaParaAportes.join(' y ')} en la ficha: esos campos hay que llenarlos a mano.</p>
+      )}
+
+      {esperando && !subido && !error && (
+        <p className="mt-2 flex items-center gap-1.5 text-xs text-blue-700" role="status">
+          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Esperando el PDF de ACH SOI: descárgalo allá y se sube solo. Deja esta pestaña abierta.
+        </p>
+      )}
 
       {subido && (
-        <p className="mt-2 flex flex-wrap items-start gap-1.5 text-xs text-emerald-700">
+        <p className="mt-2 flex flex-wrap items-start gap-1.5 text-xs text-emerald-700" role="status">
           <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             Subido a Drive: «{subido.nombreArchivo}».
@@ -225,14 +324,9 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           <span>
             ACH SOI: {error.mensaje}
             {error.enlaceManual === SOI_URL && (
-              <button type="button" onClick={() => abrirSOI({ cedula, eps, mes: periodoMes, anio: periodoAnio })} className="ml-1 inline-flex items-center gap-1 text-xs! font-semibold! text-blue-700 hover:underline">
+              <button type="button" onClick={() => abrir('soi')} className="ml-1 inline-flex items-center gap-1 text-xs! font-semibold! text-blue-700 hover:underline">
                 Abrir ACH SOI con los datos <ExternalLink className="h-3 w-3" />
               </button>
-            )}
-            {error.enlaceManual && error.enlaceManual !== SOI_URL && (
-              <a href={error.enlaceManual} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline">
-                Hacerlo a mano <ExternalLink className="h-3 w-3" />
-              </a>
             )}
           </span>
         </p>

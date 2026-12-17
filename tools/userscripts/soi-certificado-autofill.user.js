@@ -1,103 +1,320 @@
 // ==UserScript==
 // @name         Autocompletar certificado de ACH SOI (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      1.0.0
-// @description  Rellena cédula, EPS, mes y año en el formulario de "Certificado de aportes" de ACH SOI. La descarga del PDF la hace la persona.
+// @version      2.0.0
+// @description  Llena cédula, EPS, mes y año en "Certificado de aportes" de ACH SOI y, al descargar el PDF, lo manda a la app para que lo suba a la carpeta de Drive de la cuenta.
 // @match        https://servicio.nuevosoi.com.co/soi/*
 // @run-at       document-idle
 // @grant        none
+// @sandbox      raw
 // ==/UserScript==
 
-// Desde el 2026-12-16, ACH SOI pide verificar el navegador (Radware:
-// "Verifying your browser before proceeding...") y la consulta automática
-// desde el servidor de la app ya no pasa. En el navegador de la persona la
-// verificación pasa sola; después, este script deja el formulario lleno.
+// Cómo funciona (ver CertificadoAportes.tsx, abrirSOI y recibirCertificado):
 //
-// Los datos llegan por window.name (ver abrirSOI en CertificadoAportes.tsx):
-// la app los pone antes de abrir la pestaña y sobreviven a la recarga que
-// hace la verificación dentro de la misma pestaña. En la página de
-// verificación todavía no hay formulario: el script espera a que aparezca y
-// solo entonces usa los datos y los borra.
+// 1. La app abre esta pestaña con los datos en window.name (sobrevive a la
+//    verificación de navegador de ACH SOI, que recarga la pestaña). Aquí se
+//    pasan a sessionStorage -- de esta pestaña y de este sitio -- para que
+//    sigan disponibles si ACH SOI recarga la página (p. ej. al mostrar un
+//    error) y se borran de window.name.
+// 2. Cuando aparece el formulario, se llena. Si ACH SOI lo limpia (su página
+//    tiene una función que deja en blanco estos campos), se vuelve a llenar.
+// 3. El botón "Descargar PDF" de ACH SOI cambia la dirección del formulario
+//    y lo envía con form.submit() (función accionEnLinea de su functions.js,
+//    vista el 2026-12-14). Este script hace ese mismo envío con fetch: si la
+//    respuesta es el PDF (o un .zip con el PDF), lo descarga igual en el
+//    equipo y además se lo manda a la pestaña de la app (window.opener), que
+//    lo sube a Drive y responde si quedó. Si la respuesta no es un PDF (un
+//    error de ACH SOI), se deja que el formulario se envíe normal para que
+//    se vea el mensaje de ACH SOI.
 //
-// Los nombres de los campos son los que el formulario envía (los mismos que
-// la consulta automática mandaba con éxito, ver contratacion-certificados.ts).
+// Nombres de los campos y valores de las opciones: los del formulario real
+// (2026-12-14): mes "1".."12" (y " " = sin elegir), año "2003".., EPS con
+// el código al inicio ("EPS002 - SALUD TOTAL", "EPS037 -  NUEVA E.P.S").
 
 (function () {
   'use strict';
 
-  let datos;
-  try {
-    datos = JSON.parse(window.name || 'null');
-  } catch {
-    return;
+  // Solo se le entrega el PDF a la app en estos sitios.
+  const ORIGENES_APP = [/^https:\/\/informes-egdn\.vercel\.app$/, /^https:\/\/seguimiento-informes\.vercel\.app$/, /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/];
+  const CLAVE = 'seguimiento-informes:soi';
+  const VIGENCIA_MS = 3 * 60 * 60 * 1000;
+
+  function leerDatos() {
+    try {
+      const desdeApp = JSON.parse(window.name || 'null');
+      if (desdeApp && desdeApp.app === 'seguimiento-informes' && desdeApp.portal === 'soi' && desdeApp.cedula) {
+        window.name = '';
+        const datos = { ...desdeApp, recibido: Date.now() };
+        try { sessionStorage.setItem(CLAVE, JSON.stringify(datos)); } catch { /* sin sessionStorage solo se pierde al recargar */ }
+        return datos;
+      }
+    } catch { /* window.name de otro sitio: no es para nosotros */ }
+    try {
+      const guardados = JSON.parse(sessionStorage.getItem(CLAVE) || 'null');
+      if (guardados && Date.now() - guardados.recibido < VIGENCIA_MS) return guardados;
+      sessionStorage.removeItem(CLAVE);
+    } catch { /* nada guardado */ }
+    return null;
   }
-  if (!datos || datos.app !== 'seguimiento-informes' || datos.portal !== 'soi' || !datos.cedula) return;
 
-  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
-  const campo = (nombre) => document.getElementsByName(nombre)[0] || null;
+  const datos = leerDatos();
+  if (!datos) return;
+  const olvidar = () => { try { sessionStorage.removeItem(CLAVE); } catch { /* nada */ } };
 
-  function poner(nombre, valor) {
-    const el = campo(nombre);
-    if (!el || valor == null || valor === '') return false;
-    if (el.tagName === 'SELECT') {
-      const opcion = [...el.options].find((o) => o.value === String(valor)) || [...el.options].find((o) => o.value === String(valor).padStart(2, '0'));
-      if (!opcion) return false;
-      el.value = opcion.value;
-    } else {
-      el.value = valor;
+  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.]/g, '').replace(/\s+/g, ' ').trim();
+  const campo = (nombre) => document.getElementById(nombre) || document.getElementsByName(nombre)[0] || null;
+
+  // ---- Aviso en la página -------------------------------------------------
+  let caja = null;
+  function aviso(texto, tono) {
+    if (!document.body) return;
+    if (!caja) {
+      caja = document.createElement('div');
+      caja.setAttribute('role', 'status');
+      caja.title = 'Clic para cerrar';
+      caja.addEventListener('click', () => { caja.remove(); caja = null; });
     }
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
+    caja.textContent = `Seguimiento de Informes: ${texto}`;
+    const fondo = { ok: '#047857', aviso: '#b45309', info: '#1d4ed8' }[tono] || '#1d4ed8';
+    caja.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;max-width:600px;padding:10px 14px;border-radius:8px;font:13px/1.45 sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.25);color:#fff;cursor:pointer;background:${fondo}`;
+    if (!caja.isConnected) document.body.appendChild(caja);
   }
 
-  // EPS: exacta primero; si no, la que contenga (o esté contenida en) el nombre.
-  function ponerEps(eps) {
+  // ---- Llenado ------------------------------------------------------------
+  function elegir(el, valores) {
+    if (!el) return false;
+    for (const valor of valores) {
+      if (valor == null || valor === '') continue;
+      if (el.tagName === 'SELECT') {
+        const opcion = [...el.options].find((o) => o.value.trim() === String(valor));
+        if (!opcion) continue;
+        el.value = opcion.value;
+      } else {
+        el.value = String(valor);
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    }
+    return false;
+  }
+
+  // La EPS: por el código con que empieza cada opción ("EPS002 - ..."); si
+  // no, por el nombre, prefiriendo las del régimen contributivo (las "SUBS"
+  // son del subsidiado).
+  function opcionEps() {
     const el = campo('administradoraSalud');
-    const buscado = normalizar(eps);
-    if (!el || !buscado) return false;
-    const opciones = [...el.options].filter((o) => o.value);
-    const opcion = opciones.find((o) => normalizar(o.textContent) === buscado)
-      || opciones.find((o) => normalizar(o.textContent).includes(buscado) || buscado.includes(normalizar(o.textContent)));
-    if (!opcion) return false;
-    el.value = opcion.value;
-    el.dispatchEvent(new Event('change', { bubbles: true }));
-    return true;
-  }
-
-  function aviso(texto, ok) {
-    const caja = document.createElement('div');
-    caja.textContent = texto;
-    caja.style.cssText = `position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:99999;max-width:560px;padding:10px 14px;border-radius:8px;font:13px/1.4 sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.2);color:#fff;background:${ok ? '#047857' : '#b45309'}`;
-    caja.addEventListener('click', () => caja.remove());
-    document.body.appendChild(caja);
-    setTimeout(() => caja.remove(), 15000);
+    if (!el) return null;
+    const opciones = [...el.options].filter((o) => o.value.trim() && o.value !== '0');
+    const subsidiada = (o) => /\bsubs\b/.test(normalizar(o.textContent));
+    const sinEspacios = (t) => normalizar(t).replace(/[\s-]/g, '');
+    const porCodigo = (lista) => {
+      for (const codigo of datos.epsCodigos || []) {
+        const opcion = lista.find((o) => sinEspacios(o.textContent).startsWith(sinEspacios(codigo)));
+        if (opcion) return opcion;
+      }
+      return null;
+    };
+    const buscado = normalizar(datos.eps).replace(/\b(eps|eps-s|epss|ess|sa|sas)\b/g, ' ').replace(/\s+/g, ' ').trim();
+    const nombre = (o) => normalizar(o.textContent).replace(/^[a-z]{3,5}\d{1,3}\s*-?\s*/, '');
+    const porNombre = (lista) => (buscado ? lista.find((o) => nombre(o).includes(buscado)) || null : null);
+    const contributivas = opciones.filter((o) => !subsidiada(o));
+    return porCodigo(contributivas) || porNombre(contributivas) || porCodigo(opciones) || porNombre(opciones);
   }
 
   function llenar() {
-    if (!campo('administradoraSalud') || !campo('numeroDocumentoCotizante')) return false;
-    // Se borran enseguida: si la pestaña se reutiliza para otra consulta, no
-    // quedan puestos los datos de esta persona.
-    window.name = '';
-    poner('tipoDocumentoCotizante', '1'); // Cédula de ciudadanía, como en la consulta automática
-    poner('numeroDocumentoCotizante', datos.cedula);
+    const eps = opcionEps();
+    elegir(campo('tipoDocumentoCotizante'), ['1']); // Cédula de ciudadanía
+    elegir(campo('numeroDocumentoCotizante'), [datos.cedula]);
     // El servidor de ACH SOI también exige los del panel de Planillas.
-    poner('tipoDocumento', '1');
-    poner('numeroDocumento', datos.cedula);
-    const eps = ponerEps(datos.eps);
-    const mes = poner('periodoLiqSaludMes', datos.mes);
-    const anio = poner('periodoLiqSaludAnnio', datos.anio);
-    campo('administradoraSalud').scrollIntoView({ block: 'center' });
-    const faltan = [!eps && `EPS ("${datos.eps || 'sin EPS en la app'}")`, !mes && 'mes', !anio && 'año'].filter(Boolean);
-    aviso(faltan.length
-      ? `Seguimiento de Informes: llené la cédula ${datos.cedula}. Revisa y elige a mano: ${faltan.join(', ')}. Luego descarga el PDF.`
-      : `Seguimiento de Informes: listo (cédula ${datos.cedula}, ${datos.mes}/${datos.anio}). Solo falta descargar el PDF del certificado.`, faltan.length === 0);
-    return true;
+    elegir(campo('tipoDocumento'), ['1']);
+    elegir(campo('numeroDocumento'), [datos.cedula]);
+    const okEps = eps ? elegir(campo('administradoraSalud'), [eps.value]) : false;
+    const mes = String(Number(datos.mes));
+    const okMes = elegir(campo('periodoLiqSaludMes'), [mes, mes.padStart(2, '0')]);
+    const okAnio = elegir(campo('periodoLiqSaludAnnio'), [datos.anio]);
+    return { eps: okEps ? eps.textContent.trim() : null, okMes, okAnio };
   }
 
-  if (llenar()) return;
-  // Página de verificación o formulario aún cargando: se espera hasta 60 s.
-  const observador = new MutationObserver(() => { if (llenar()) observador.disconnect(); });
-  observador.observe(document.documentElement, { childList: true, subtree: true });
-  setTimeout(() => observador.disconnect(), 60000);
+  const formularioListo = () => campo('administradoraSalud') && campo('numeroDocumentoCotizante');
+  let rellenos = 0;
+
+  function iniciar() {
+    const r = llenar();
+    const faltan = [!r.eps && `la EPS ("${datos.eps || 'sin EPS en la app'}")`, !r.okMes && 'el mes', !r.okAnio && 'el año'].filter(Boolean);
+    const periodo = `${String(datos.mes).padStart(2, '0')}/${datos.anio}`;
+    aviso(faltan.length
+      ? `llené la cédula ${datos.cedula}. Elige a mano ${faltan.join(', ')} y luego «Descargar PDF».`
+      : `listo: cédula ${datos.cedula}, ${r.eps}, ${periodo}. Dale «Descargar PDF» en Certificado de aportes: se sube solo a Drive.`, faltan.length ? 'aviso' : 'ok');
+    campo('numeroDocumentoCotizante').scrollIntoView({ block: 'center' });
+
+    // Si ACH SOI deja los campos en blanco (al cambiar de pestaña dentro de
+    // la página, por ejemplo), se vuelven a poner.
+    const vigilante = setInterval(() => {
+      const ced = campo('numeroDocumentoCotizante');
+      const eps = campo('administradoraSalud');
+      if (!ced || !eps) return;
+      if (!ced.value && !eps.value.trim() && rellenos < 10) {
+        rellenos++;
+        llenar();
+      }
+    }, 800);
+    setTimeout(() => clearInterval(vigilante), 10 * 60 * 1000);
+  }
+
+  // ---- Captura del PDF ----------------------------------------------------
+  const deshabilitadosAlCargar = new Set([...document.querySelectorAll('button:disabled, input:disabled')]);
+  function rehabilitarBotones() {
+    for (const el of document.querySelectorAll('button:disabled, input[type=button]:disabled, input[type=submit]:disabled')) {
+      if (!deshabilitadosAlCargar.has(el)) el.disabled = false;
+    }
+  }
+
+  const empiezaCon = (buffer, texto) => {
+    const bytes = new Uint8Array(buffer, 0, Math.min(texto.length, buffer.byteLength));
+    return bytes.length === texto.length && [...texto].every((c, i) => bytes[i] === c.charCodeAt(0));
+  };
+
+  // El PDF dentro de un .zip (ACH SOI a veces lo entrega así), sin
+  // librerías: se lee el directorio central y se descomprime con
+  // DecompressionStream.
+  async function pdfDeZip(buffer) {
+    const v = new DataView(buffer);
+    let fin = -1;
+    for (let i = buffer.byteLength - 22; i >= Math.max(0, buffer.byteLength - 65557); i--) {
+      if (v.getUint32(i, true) === 0x06054b50) { fin = i; break; }
+    }
+    if (fin < 0) return null;
+    const total = v.getUint16(fin + 10, true);
+    let p = v.getUint32(fin + 16, true);
+    for (let n = 0; n < total; n++) {
+      if (v.getUint32(p, true) !== 0x02014b50) return null;
+      const metodo = v.getUint16(p + 10, true);
+      const comprimido = v.getUint32(p + 20, true);
+      const largoNombre = v.getUint16(p + 28, true);
+      const largoExtra = v.getUint16(p + 30, true);
+      const largoComentario = v.getUint16(p + 32, true);
+      const local = v.getUint32(p + 42, true);
+      const nombre = new TextDecoder().decode(new Uint8Array(buffer, p + 46, largoNombre));
+      p += 46 + largoNombre + largoExtra + largoComentario;
+      if (!/\.pdf$/i.test(nombre)) continue;
+      const inicio = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      const contenido = new Uint8Array(buffer, inicio, comprimido);
+      if (metodo === 0) return contenido.slice().buffer;
+      if (metodo !== 8) return null;
+      return new Response(new Blob([contenido]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+    }
+    return null;
+  }
+
+  function descargarEnEquipo(pdf, nombre) {
+    const url = URL.createObjectURL(new Blob([pdf], { type: 'application/pdf' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = nombre;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
+
+  function enviarALaApp(pdf, consulta, nombre) {
+    const origen = String(datos.origen || '');
+    const app = window.opener;
+    if (!ORIGENES_APP.some((re) => re.test(origen)) || !app || app.closed) {
+      aviso(`descargué «${nombre}», pero no encontré abierta la pestaña de la app que abrió ACH SOI. Súbelo a mano a la carpeta de Drive de la cuenta.`, 'aviso');
+      return;
+    }
+    let respondio = false;
+    const alResponder = (e) => {
+      if (e.origin !== origen || !e.data || e.data.app !== 'seguimiento-informes' || e.data.tipo !== 'certificado-resultado' || e.data.token !== datos.token) return;
+      respondio = true;
+      if (e.data.estado === 'subiendo') {
+        aviso('subiendo el certificado a Drive…', 'info');
+        return;
+      }
+      window.removeEventListener('message', alResponder);
+      if (e.data.ok) {
+        olvidar();
+        aviso(`listo: «${e.data.nombreArchivo}» quedó en la carpeta de Drive de la cuenta${e.data.reemplazado ? ' (reemplazó al que había)' : ''}. Ya puedes cerrar esta pestaña.`, 'ok');
+      } else {
+        aviso(`no se pudo subir a Drive: ${e.data.mensaje} El PDF quedó descargado en tu equipo.`, 'aviso');
+      }
+    };
+    window.addEventListener('message', alResponder);
+    app.postMessage({ app: 'seguimiento-informes', tipo: 'certificado-pdf', token: datos.token, ...consulta, pdf }, origen);
+    aviso('enviando el certificado a la app…', 'info');
+    setTimeout(() => {
+      if (respondio) return;
+      window.removeEventListener('message', alResponder);
+      aviso(`la app no respondió (¿recargaste o cerraste su pestaña?). «${nombre}» quedó descargado: súbelo a mano a la carpeta de Drive de la cuenta.`, 'aviso');
+    }, 20000);
+  }
+
+  let capturando = false;
+  async function capturar(form, enviarNormal) {
+    if (capturando) return;
+    capturando = true;
+    const consulta = {
+      cedula: (campo('numeroDocumentoCotizante') || {}).value || datos.cedula,
+      mes: Number((campo('periodoLiqSaludMes') || {}).value) || Number(datos.mes),
+      anio: Number((campo('periodoLiqSaludAnnio') || {}).value) || Number(datos.anio),
+    };
+    const nombre = `certificado-soi-${String(consulta.cedula).replace(/\D/g, '')}-${consulta.anio}-${String(consulta.mes).padStart(2, '0')}.pdf`;
+    aviso('descargando el certificado de ACH SOI…', 'info');
+    let pdf = null;
+    try {
+      const respuesta = await fetch(form.action, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(new FormData(form)).toString(),
+      });
+      pdf = await respuesta.arrayBuffer();
+      if (empiezaCon(pdf, 'PK')) pdf = await pdfDeZip(pdf);
+    } catch (error) {
+      pdf = null;
+    }
+    capturando = false;
+    if (!pdf || !empiezaCon(pdf, '%PDF-')) {
+      // No es el certificado (ACH SOI respondió con un mensaje): que se vea.
+      aviso('ACH SOI no entregó un PDF con esos datos; se muestra su respuesta.', 'aviso');
+      enviarNormal();
+      return;
+    }
+    rehabilitarBotones();
+    descargarEnEquipo(pdf, nombre);
+    enviarALaApp(pdf, consulta, nombre);
+  }
+
+  const esDescarga = (form) => /[?&]descargarSoporte=/.test(form.getAttribute('action') || '');
+  const submitNativo = HTMLFormElement.prototype.submit;
+  HTMLFormElement.prototype.submit = function () {
+    if (esDescarga(this)) {
+      void capturar(this, () => submitNativo.call(this));
+      return;
+    }
+    return submitNativo.call(this);
+  };
+  // Por si algún día el botón envía el formulario sin pasar por submit().
+  document.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (!(form instanceof HTMLFormElement) || !esDescarga(form)) return;
+    e.preventDefault();
+    void capturar(form, () => submitNativo.call(form));
+  }, true);
+
+  // ---- Arranque -----------------------------------------------------------
+  if (formularioListo()) {
+    iniciar();
+  } else {
+    // Página de verificación o formulario aún cargando: se espera hasta 60 s.
+    const observador = new MutationObserver(() => {
+      if (!formularioListo()) return;
+      observador.disconnect();
+      iniciar();
+    });
+    observador.observe(document.documentElement, { childList: true, subtree: true });
+    setTimeout(() => observador.disconnect(), 60000);
+  }
 })();

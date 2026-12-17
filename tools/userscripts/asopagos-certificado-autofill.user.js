@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Autocompletar certificado de Asopagos (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      3.0.0
+// @version      3.1.0
 // @description  Rellena cédula, año y mes en el formulario de "Consulta de certificación de pago" de Asopagos. El captcha de imagen y el botón "Consultar" los resuelve la persona.
 // @match        https://www.enlace-apb.com/interssi/descargarCertificacionPago.jsp*
 // @run-at       document-idle
@@ -29,20 +29,30 @@
 (function () {
   'use strict';
 
-  let datos;
+  // Los datos se guardan también en sessionStorage (de este sitio y esta
+  // pestaña): si el captcha falla, Asopagos recarga el formulario y, como
+  // window.name ya se borró, sin esto quedaba vacío.
+  const CLAVE = 'seguimiento-informes:asopagos';
+  let datos = null;
   try {
     const crudo = window.top.name;
-    if (!crudo) return;
-    datos = JSON.parse(crudo);
-  } catch {
-    return;
+    const leido = crudo ? JSON.parse(crudo) : null;
+    if (leido && leido.cedula) {
+      datos = leido;
+      // Se limpia enseguida para que, si la persona reutiliza esta pestaña
+      // para otra consulta sin pasar por la app, no queden los datos de otra
+      // persona.
+      try { window.top.name = ''; } catch { /* ignorar */ }
+      try { sessionStorage.setItem(CLAVE, JSON.stringify({ ...leido, recibido: Date.now() })); } catch { /* ignorar */ }
+    }
+  } catch { /* window.name de otro sitio */ }
+  if (!datos) {
+    try {
+      const guardados = JSON.parse(sessionStorage.getItem(CLAVE) || 'null');
+      if (guardados && Date.now() - guardados.recibido < 60 * 60 * 1000) datos = guardados;
+    } catch { /* nada */ }
   }
   if (!datos || !datos.cedula) return;
-
-  // Se limpia enseguida para que, si la persona reutiliza esta misma
-  // pestaña más tarde para otra consulta sin pasar de nuevo por la app, no
-  // queden puestos por error los datos de otra persona.
-  try { window.top.name = ''; } catch { /* ignorar */ }
 
   function setValue(id, value) {
     if (value == null || value === '') return;
@@ -56,5 +66,5 @@
   setValue('tipoID', 'CC'); // Cédula de ciudadanía: la misma convención que usa la app para SOI y Aportes en Línea
   setValue('numeroID', datos.cedula);
   setValue('ano', datos.anio);
-  setValue('mes', datos.mes);
+  setValue('mes', String(datos.mes).padStart(2, '0')); // las opciones reales son "01".."12"
 })();

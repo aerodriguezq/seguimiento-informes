@@ -7,6 +7,7 @@ import { DOCUMENTOS_REQUERIDOS, SIN_IDENTIFICAR, TIPOS_DOCUMENTO } from '../../.
 import { ContratacionError, contratacionRequest } from './contratacionShared';
 import { ListaDesplegable, Opcion } from '../common/ListaDesplegable';
 import { INPUT } from './contratacionFields';
+import { EVENTO_CERTIFICADO, EVENTO_DOCUMENTOS, type CertificadoSubido, type ResumenPlanilla } from './CertificadoAportes';
 
 export interface DocumentoCuenta {
   fileId: string;
@@ -21,13 +22,15 @@ export interface DocumentoCuenta {
   cedulaEncontrada: boolean | null;
   error: string;
   extracto: string;
-  operadorPlanilla: string | null; // solo si tipo es "Planilla de seguridad social"
+  operadorPlanilla: string | null; // solo en la planilla y el certificado de aportes
+  alertas: string[]; // lo que hay que revisar de la planilla frente a la cuenta (período, EPS, sin pagar)
   sePuedeVer: boolean;
 }
 
 interface EstadoDocumentos {
   vinculo: { url: string; nombre: string; esCarpeta: boolean; revisadaEn: string | null } | null;
   documentos: DocumentoCuenta[];
+  planilla: ResumenPlanilla | null;
   pendientes: number;
 }
 
@@ -82,6 +85,13 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
 
   useEffect(() => { void cargar(); }, [cargar]);
 
+  // "Certificado de aportes" usa lo que dice la planilla (operador, período,
+  // EPS): se le avisa cada vez que cambia lo leído.
+  useEffect(() => {
+    if (estado) window.dispatchEvent(new CustomEvent(EVENTO_DOCUMENTOS, { detail: { cuentaId, planilla: estado.planilla ?? null } }));
+  }, [estado, cuentaId]);
+
+
   // Cada llamada lee hasta donde le alcanza el tiempo; se sigue mientras
   // avance.
   const leer = async (data: Record<string, unknown>, fase: 'vinculando' | 'leyendo') => {
@@ -106,6 +116,18 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
       if (vivo.current) setOcupado('');
     }
   };
+
+  // Cuando el certificado de ACH SOI llega a Drive, se lee de una vez.
+  const leerRef = useRef(leer);
+  leerRef.current = leer;
+  useEffect(() => {
+    const alSubir = (e: Event) => {
+      const detalle = (e as CustomEvent<CertificadoSubido>).detail;
+      if (detalle.ok && detalle.cuentaId === cuentaId) void leerRef.current({}, 'leyendo');
+    };
+    window.addEventListener(EVENTO_CERTIFICADO, alSubir);
+    return () => window.removeEventListener(EVENTO_CERTIFICADO, alSubir);
+  }, [cuentaId]);
 
   const desvincular = async () => {
     if (!window.confirm(`¿Quitar el enlace de Drive de la cuenta de ${mes}? Los archivos siguen en Drive; solo se borra lo leído aquí.`)) return;
@@ -199,12 +221,15 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
         <>
           <ul className="mt-2.5 flex flex-wrap gap-1.5" aria-label="Documentos requeridos">
             {DOCUMENTOS_REQUERIDOS.map((tipo) => {
-              const esta = documentos.some((doc) => doc.tipo === tipo);
+              const delTipo = documentos.filter((doc) => doc.tipo === tipo);
+              const esta = delTipo.length > 0;
+              // Está, pero ninguno sirve tal cual (p. ej. la planilla sin pagar o de otro mes).
+              const revisar = esta && delTipo.every((doc) => doc.alertas?.length);
               const enEspera = !esta && estado !== null && estado.pendientes > 0;
               return (
-                <li key={tipo} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${esta ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : enEspera ? 'border-slate-200 bg-slate-50 text-slate-500' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
-                  {esta ? <Check className="h-3 w-3" /> : enEspera ? <Loader2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
-                  {tipo}{!esta && !enEspera ? ': falta' : ''}
+                <li key={tipo} title={revisar ? delTipo.flatMap((doc) => doc.alertas).join(' ') : undefined} className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${esta && !revisar ? 'border-emerald-200 bg-emerald-50 text-emerald-800' : enEspera ? 'border-slate-200 bg-slate-50 text-slate-500' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
+                  {esta && !revisar ? <Check className="h-3 w-3" /> : enEspera ? <Loader2 className="h-3 w-3" /> : <AlertTriangle className="h-3 w-3" />}
+                  {tipo}{revisar ? ': revisar' : !esta && !enEspera ? ': falta' : ''}
                 </li>
               );
             })}
@@ -222,6 +247,9 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
                   <CedulaAviso doc={doc} />
                   <TipoChip doc={doc} />
                   {doc.error && <span className="basis-full text-[11px] text-amber-700">{doc.error}</span>}
+                  {doc.alertas?.map((alerta) => (
+                    <span key={alerta} className="flex basis-full items-start gap-1 text-[11px] font-medium text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {alerta}</span>
+                  ))}
                 </li>
               ))}
             </ul>
@@ -369,6 +397,7 @@ const VisorDocumentos: React.FC<VisorProps> = ({ cuentaId, mes, documentos, file
                 </button>
                 <CedulaAviso doc={doc} />
                 {doc.error && <span className="text-amber-700">{doc.error}</span>}
+                {doc.alertas?.map((alerta) => <span key={alerta} className="font-medium text-amber-800">{alerta}</span>)}
               </div>
               {verTexto && (
                 <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-2.5 font-sans text-[11px] text-slate-700">

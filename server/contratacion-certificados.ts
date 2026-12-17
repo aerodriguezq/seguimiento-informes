@@ -109,7 +109,7 @@ const SOI_TIPOS_DOCUMENTO: Record<string, string> = {
 // de la persona con los datos ya puestos (soi-certificado-autofill.user.js).
 const esVerificacionAntiRobots = (html: string) => /radware page|verifying your browser|perfdrive|shieldsquare/i.test(html);
 
-export const MENSAJE_BLOQUEO_SOI = 'Pide verificar el navegador (protección anti-robots), así que no deja consultar en automático. Usa «Abrir ACH SOI (a mano)»: abre el sitio con los datos ya puestos.';
+export const MENSAJE_BLOQUEO_SOI = 'Pide verificar el navegador (protección anti-robots), así que no deja consultar en automático. Usa «Abrir ACH SOI»: abre el sitio con los datos ya puestos y, al descargar el PDF, se sube solo a Drive.';
 
 export async function descargarCertificadoSOI(d: DatosCertificado): Promise<CertificadoDescargado> {
   // El sitio tiene protección anti-robots (Reblaze/perfdrive): a veces, en vez
@@ -136,7 +136,7 @@ export async function descargarCertificadoSOI(d: DatosCertificado): Promise<Cert
   // El bloqueo se revisa primero: con él tampoco llega la cookie de sesión.
   if (epsOpciones.length === 0 && esVerificacionAntiRobots(html)) throw new CertificadoError(MENSAJE_BLOQUEO_SOI, SOI_URL);
   if (epsOpciones.length === 0) {
-    throw new CertificadoError('No mostró su formulario (puede ser su protección anti-robots). Inténtalo de nuevo en unos minutos o usa «Abrir ACH SOI (a mano)».', SOI_URL);
+    throw new CertificadoError('No mostró su formulario (puede ser su protección anti-robots). Inténtalo de nuevo en unos minutos o usa «Abrir ACH SOI».', SOI_URL);
   }
   if (!sesion) throw new CertificadoError('No fue posible iniciar la consulta en ACH SOI.', SOI_URL);
 

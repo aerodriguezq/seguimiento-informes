@@ -122,6 +122,31 @@ export async function extraerTexto(token: string, archivo: ArchivoDrive): Promis
   return texto.replace(/^\uFEFF/, '').replace(/\u0000/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim().slice(0, MAX_TEXTO);
 }
 
+// Sube un PDF a la carpeta de la cuenta. Si ya hay uno con el mismo nombre
+// (el certificado de ese mes, pedido otra vez), le reemplaza el contenido en
+// vez de dejar dos copias.
+export async function guardarEnCarpeta(token: string, carpetaId: string, nombre: string, contenido: Buffer): Promise<{ id: string; webViewLink: string | null; reemplazado: boolean }> {
+  const q = encodeURIComponent(`'${carpetaId}' in parents and name = '${nombre.replace(/['\\]/g, '\\$&')}' and trashed = false`);
+  const existentes = (await (await drive(token, `/files?q=${q}&pageSize=1&fields=files(id,webViewLink)&supportsAllDrives=true&includeItemsFromAllDrives=true`)).json()) as { files?: { id: string; webViewLink?: string }[] };
+  const previo = existentes.files?.[0];
+  const subida = previo
+    ? await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(previo.id)}?uploadType=media&supportsAllDrives=true&fields=id,webViewLink`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/pdf' }, body: new Uint8Array(contenido),
+    })
+    : await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,webViewLink', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'multipart/related; boundary=certificadobndry' },
+      body: Buffer.concat([
+        Buffer.from(`--certificadobndry\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: nombre, parents: [carpetaId] })}\r\n--certificadobndry\r\nContent-Type: application/pdf\r\n\r\n`),
+        contenido,
+        Buffer.from('\r\n--certificadobndry--'),
+      ]),
+    });
+  const payload = await subida.json().catch(() => null);
+  if (!subida.ok) throw new DriveError(subida.status, payload?.error?.message || `Google Drive respondió ${subida.status} al subir el archivo.`);
+  return { id: payload.id, webViewLink: payload.webViewLink ?? previo?.webViewLink ?? null, reemplazado: Boolean(previo) };
+}
+
 // Solo se sirven formatos que el navegador muestra sin ejecutar nada: PDF e
 // imágenes. Los documentos de Google se exportan a PDF.
 const SE_MUESTRA = /^(application\/pdf|image\/(png|jpeg|gif|webp|bmp))$/;
