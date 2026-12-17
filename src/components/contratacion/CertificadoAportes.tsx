@@ -32,7 +32,7 @@ const APORTES_URL = 'https://empresas.aportesenlinea.com/Autoservicio/Certificad
 export const EVENTO_CERTIFICADO = 'contratacion:certificado-subido';
 export const EVENTO_DOCUMENTOS = 'contratacion:documentos-actualizados';
 
-export interface ResumenPlanilla { operador: string | null; periodo: string | null; eps: string | null }
+export interface ResumenPlanilla { operador: string | null; periodo: string | null; eps: string | null; cedula?: string | null }
 export interface CertificadoSubido { cuentaId: string; ok: boolean; nombreArchivo?: string; enlace?: string | null; mensaje?: string }
 
 type Operador = 'soi' | 'aportesenlinea' | 'asopagos';
@@ -312,11 +312,14 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   // EPS y período: los de la ficha y la cuenta, o los que dice la planilla
   // ya leída (la mayoría del personal no tiene la EPS en la ficha, y la
   // planilla de la cuenta suele ser del mes anterior: mes vencido).
+  const cedulaFicha = cedula.replace(/\D/g, '');
+  const cedulaUsada = cedulaFicha || planilla?.cedula || '';
+  const cedulaDeLaPlanilla = !cedulaFicha && Boolean(planilla?.cedula);
   const epsUsada = eps || planilla?.eps || '';
   const epsDeLaPlanilla = !eps && Boolean(planilla?.eps);
   const [anioUsado, mesUsado] = planilla?.periodo ? planilla.periodo.split('-').map(Number) : [periodoAnio, periodoMes];
   const periodoDeLaPlanilla = Boolean(planilla?.periodo) && (anioUsado !== periodoAnio || mesUsado !== periodoMes);
-  const datos: DatosConsulta = { cedula, eps: epsUsada, mes: mesUsado, anio: anioUsado };
+  const datos: DatosConsulta = { cedula: cedulaUsada, eps: epsUsada, mes: mesUsado, anio: anioUsado };
   // Solo el portal con que se pagó la planilla subida en Documentos (lo
   // dice el OCR, también si el tipo se marcó a mano). Si no se reconoce, la
   // persona lo elige una vez y queda guardado para esta cuenta.
@@ -352,6 +355,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
         {operador === 'soi' && ' En ACH SOI, al descargar el PDF se sube solo a la carpeta de Drive de esta cuenta.'}
       </p>
       <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-600">
+        <div><dt className="inline text-slate-400">Cédula: </dt><dd className="inline font-semibold">{cedulaUsada || 'sin registrar'}</dd>{cedulaDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
         <div><dt className="inline text-slate-400">Período: </dt><dd className="inline font-semibold">{NOMBRES_MES[mesUsado - 1]} {anioUsado}</dd>{periodoDeLaPlanilla && <span className="text-slate-400"> (según la planilla)</span>}</div>
         <div><dt className="inline text-slate-400">EPS: </dt><dd className="inline font-semibold">{epsUsada || 'sin registrar'}</dd>{epsDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
         {operador && <div><dt className="inline text-slate-400">Operador: </dt><dd className="inline font-semibold">{NOMBRE_OPERADOR[operador]}</dd><span className="text-slate-400">{detectado ? ' (según la planilla)' : ' (elegido a mano)'}</span></div>}
@@ -373,9 +377,14 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           </div>
         </div>
       )}
+      {operador && !cedulaUsada && planilla !== undefined && (
+        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-amber-800" role="alert">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Falta la cédula: regístrala en la pestaña Datos del contratista (o sube y lee la planilla, de donde se toma). Sin ella el portal abre vacío y el PDF no se puede subir.
+        </p>
+      )}
       {operador && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button type="button" onClick={() => abrir(operador)} className={BOTON_PRINCIPAL}
+          <button type="button" onClick={() => abrir(operador)} disabled={!cedulaUsada} className={`${BOTON_PRINCIPAL} disabled:cursor-not-allowed disabled:opacity-50`}
             title={operador === 'soi' ? 'Abre ACH SOI con la cédula, la EPS y el período puestos. Al descargar el PDF, se sube solo a Drive.' : operador === 'aportesenlinea' ? 'Abre Aportes en Línea con los datos puestos; falta resolver el reCAPTCHA.' : 'Abre Asopagos con los datos puestos; falta resolver el captcha de imagen.'}>
             <ExternalLink className="h-3.5 w-3.5" /> Abrir {NOMBRE_OPERADOR[operador]}
           </button>

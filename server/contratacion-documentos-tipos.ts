@@ -255,7 +255,27 @@ export interface RevisionPlanilla {
   clase: ClasePlanilla | null;
   periodo: string | null; // AAAA-MM: el de salud (el último que trae)
   eps: string | null; // la EPS a la que se pagó, si es una sola
+  cedula: string | null; // la del cotizante, si aparece una sola
   alertas: string[];
+}
+
+// La cédula del cotizante en la planilla o el certificado, para quien no la
+// tiene en la ficha. Formatos vistos en los PDF reales: "CC 1102872164"
+// (Aportes en Línea), "IDENTIFICACIÓN: CC-1192729491" (Asopagos), "CÉDULA DE
+// CIUDADANÍA 1002258740" (ACH SOI), "IDENTIFICA CIÓN 1108760488 CC". Solo si aparece una sola: si hay varias
+// (planilla de una empresa), no se adivina.
+const PATRONES_CEDULA = [
+  /\bC\.?\s?C\b\.?\s*(?:N[°º.o]*|No\.?)?\s*[-:]?\s*(\d{6,10})\b/gi,
+  /\bc[eé]dula\s+de\s+ciudadan[ií]a\s*[,:]?\s*(\d{6,10})\b/gi,
+  /\bidentifica\s?ci[oó]n\s*:?\s*(\d{6,10})\s+C\.?C\b/gi, // "IDENTIFICA CIÓN 1108760488 CC" (Asopagos, otro formato)
+];
+export function cedulaDePlanilla(textoOcr: string): string | null {
+  const texto = textoOcr.replace(/(\d)[.,](?=\d{3}(?!\d))/g, '$1');
+  const encontradas = new Set<string>();
+  for (const patron of PATRONES_CEDULA) {
+    for (const coincidencia of texto.matchAll(patron)) encontradas.add(coincidencia[1]);
+  }
+  return encontradas.size === 1 ? [...encontradas][0] : null;
 }
 
 // Lo que hay que revisar a mano de una planilla (o certificado) frente a la
@@ -282,6 +302,7 @@ export function revisarPlanilla(textoOcr: string, cuenta: { periodo: string | nu
     clase,
     periodo: salud,
     eps: epsPagadas.length === 1 ? epsPagadas[0] : null,
+    cedula: cedulaDePlanilla(textoOcr),
     alertas,
   };
 }
