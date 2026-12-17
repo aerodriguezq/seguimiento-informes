@@ -3,7 +3,7 @@
 // leer cada archivo de Drive) y el navegador (para listar y corregir tipos).
 
 import { normalizeText } from './contratacion-plantilla.js';
-import { epsConocida, epsEnTexto, epsSoiDePlanilla } from './contratacion-eps.js';
+import { codigoEpsDePlanilla, epsConocida, epsEnTexto, epsSoiDePlanilla } from './contratacion-eps.js';
 
 export const SIN_IDENTIFICAR = 'Sin identificar';
 
@@ -257,6 +257,7 @@ export interface RevisionPlanilla {
   eps: string | null; // la EPS a la que se pagó, si es una sola
   cedula: string | null; // la del cotizante, si aparece una sola
   epsSoi: string | null; // la opción exacta de ACH SOI, por el código de la administradora de salud
+  epsCodigo: string | null; // el código de la administradora de salud ("ESSC07"), si es uno solo
   alertas: string[];
 }
 
@@ -305,6 +306,7 @@ export function revisarPlanilla(textoOcr: string, cuenta: { periodo: string | nu
     eps: epsPagadas.length === 1 ? epsPagadas[0] : null,
     cedula: cedulaDePlanilla(textoOcr),
     epsSoi: epsSoiDePlanilla(textoOcr),
+    epsCodigo: codigoEpsDePlanilla(textoOcr),
     alertas,
   };
 }

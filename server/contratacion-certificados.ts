@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { opcionSoiDeCodigo } from './contratacion-eps.js';
 
 // Descarga automática del certificado de aportes a seguridad social de un
 // contratista, desde ACH SOI -- el único de los tres operadores de PILA que
@@ -43,6 +44,7 @@ export interface DatosCertificado {
   tipoDocumento: string; // por ahora siempre "Cédula de ciudadanía": casi todo el personal lo es
   numeroDocumento: string;
   eps: string;
+  epsCodigo?: string | null; // el código de la administradora que trae la planilla ("ESSC07"): con él se busca primero
   mes: number; // 1-12
   anio: number;
 }
@@ -75,6 +77,18 @@ function buscarOpcion(opciones: OpcionSelect[], buscado: string): string | null 
   if (exacta) return exacta.value;
   const parcial = opciones.find((o) => normalizar(o.label).includes(norm) || norm.includes(normalizar(o.label)));
   return parcial ? parcial.value : null;
+}
+
+// La opción cuyo texto empieza por ese código de administradora ("ESSC07 -
+// SUBS ASOC. MUT. SER..."): el código identifica la EPS y su régimen sin
+// depender de cómo esté escrito el nombre.
+function buscarOpcionPorCodigo(opciones: OpcionSelect[], codigo: string | null | undefined): string | null {
+  const buscado = (codigo ?? '').toUpperCase().replace(/[\s-]/g, '');
+  if (!buscado) return null;
+  const opcion = opciones.find((o) => o.label.toUpperCase().match(/^([A-Z]{3,5}\d{1,3})\s*-/)?.[1] === buscado);
+  if (opcion) return opcion.value;
+  const conocida = codigo ? opcionSoiDeCodigo(codigo) : null; // las que SOI muestra sin código ("MUTUAL SER EPS-S")
+  return conocida ? buscarOpcion(opciones, conocida) : null;
 }
 
 function nombreArchivo(d: DatosCertificado): string {
@@ -141,8 +155,8 @@ export async function descargarCertificadoSOI(d: DatosCertificado): Promise<Cert
   if (!sesion) throw new CertificadoError('No fue posible iniciar la consulta en ACH SOI.', SOI_URL);
 
   const tipoDocumentoCod = SOI_TIPOS_DOCUMENTO[normalizar(d.tipoDocumento)] ?? '1';
-  const epsCod = buscarOpcion(epsOpciones, d.eps);
-  if (!epsCod) throw new CertificadoError(`No se encontró la EPS "${d.eps}" en ACH SOI -- revisa cómo está escrita o consúltalo a mano.`, SOI_URL);
+  const epsCod = buscarOpcionPorCodigo(epsOpciones, d.epsCodigo) ?? buscarOpcion(epsOpciones, d.eps);
+  if (!epsCod) throw new CertificadoError(`No se encontró la EPS "${[d.epsCodigo, d.eps].filter(Boolean).join(' - ')}" en ACH SOI -- revisa cómo está escrita o consúltalo a mano.`, SOI_URL);
 
   // El formulario es uno solo para las tres consultas de la página (Planillas,
   // ARL, Certificado): aunque se pida "descargarSoporte" (Certificado), el

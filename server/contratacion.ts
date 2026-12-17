@@ -10,7 +10,7 @@ import {
 } from './contratacion-documentos.js';
 import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, cedulaDePlanilla, clasificarDocumento, contieneCedula, revisarPlanilla } from './contratacion-documentos-tipos.js';
 import { CertificadoError, descargarCertificadoSOI } from './contratacion-certificados.js';
-import { epsDePlanilla } from './contratacion-eps.js';
+import { codigoEpsDePlanilla, epsDePlanilla } from './contratacion-eps.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -621,8 +621,9 @@ export async function handleContratacion(
       if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
       if (portal !== 'soi') throw new HttpError(400, 'Portal no soportado.');
       // Sin cédula o EPS en la ficha, se usan las de la planilla ya leída de
-      // esta cuenta (igual que en la pantalla).
-      const deLaPlanilla = contratista.cedula && contratista.eps ? { cedula: null, eps: null } : await datosDeLaPlanilla(sql, cuentaId);
+      // esta cuenta (igual que en la pantalla). El código de la EPS de la
+      // planilla se usa siempre: es con lo que se busca la EPS en ACH SOI.
+      const deLaPlanilla = await datosDeLaPlanilla(sql, cuentaId);
       const cedula = String(contratista.cedula || deLaPlanilla.cedula || '').replace(/\D/g, '');
       if (!cedula) throw new HttpError(400, 'Esta persona no tiene número de cédula registrado (pestaña Datos del contratista) y no se pudo leer de la planilla.');
       const [vinculo] = (await sql`
@@ -651,10 +652,10 @@ export async function handleContratacion(
 
       // Consulta desde el servidor (hoy ACH SOI la bloquea, ver
       // contratacion-certificados.ts).
-      const eps = contratista.eps || deLaPlanilla.eps;
-      if (!eps) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista) y no se pudo leer de la planilla.');
+      const eps = deLaPlanilla.eps || contratista.eps;
+      if (!eps && !deLaPlanilla.epsCodigo) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista) y no se pudo leer de la planilla.');
       try {
-        const { contenido } = await descargarCertificadoSOI({ tipoDocumento: 'Cédula de ciudadanía', numeroDocumento: cedula, eps: String(eps), mes, anio });
+        const { contenido } = await descargarCertificadoSOI({ tipoDocumento: 'Cédula de ciudadanía', numeroDocumento: cedula, eps: String(eps || ''), epsCodigo: deLaPlanilla.epsCodigo, mes, anio });
         return await subir(contenido, 'Subió a Drive el certificado de aportes de ACH SOI');
       } catch (certError) {
         if (certError instanceof CertificadoError) {
@@ -1004,6 +1005,7 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
       epsPlanilla: revision?.eps ?? null,
       cedulaPlanilla: revision?.cedula ?? null,
       epsSoiPlanilla: revision?.epsSoi ?? null,
+      epsCodigoPlanilla: revision?.epsCodigo ?? null,
       clasePlanilla: revision?.clase ?? null,
       alertas: revision?.alertas ?? [],
       sePuedeVer: sePuedeVer(row.mimeType),
@@ -1018,7 +1020,7 @@ const MAX_CERTIFICADO = 3 * 1024 * 1024;
 
 const nombreCertificado = (cedula: string, anio: number, mes: number) => `certificado-soi-${cedula}-${anio}-${String(mes).padStart(2, '0')}.pdf`;
 
-async function datosDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<{ eps: string | null; cedula: string | null }> {
+async function datosDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<{ eps: string | null; cedula: string | null; epsCodigo: string | null }> {
   const rows = (await sql`
     SELECT texto FROM cuenta_cobro_documentos
     WHERE cuenta_id = ${cuentaId} AND COALESCE(tipo_manual, tipo) = 'Planilla de seguridad social' AND texto <> ''
@@ -1030,6 +1032,7 @@ async function datosDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<{ ep
   return {
     eps: unico(rows.map((row) => epsDePlanilla(row.texto))),
     cedula: unico(rows.map((row) => cedulaDePlanilla(row.texto))),
+    epsCodigo: unico(rows.map((row) => codigoEpsDePlanilla(row.texto))),
   };
 }
 
@@ -1037,7 +1040,7 @@ async function datosDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<{ ep
 // operador, período de salud, EPS y cédula -- solo si todas las planillas coinciden
 // (si no, no se adivina). Cuentan las pagadas; si solo hay la liquidación
 // sin pagar, igual sirve para saber operador, período y EPS.
-function resumenPlanilla(documentos: { tipo: string | null; clasePlanilla: string | null; operadorPlanilla: string | null; periodoPlanilla: string | null; epsPlanilla: string | null; cedulaPlanilla: string | null; epsSoiPlanilla: string | null }[]) {
+function resumenPlanilla(documentos: { tipo: string | null; clasePlanilla: string | null; operadorPlanilla: string | null; periodoPlanilla: string | null; epsPlanilla: string | null; cedulaPlanilla: string | null; epsSoiPlanilla: string | null; epsCodigoPlanilla: string | null }[]) {
   const todas = documentos.filter((doc) => doc.tipo === 'Planilla de seguridad social');
   const pagadas = todas.filter((doc) => doc.clasePlanilla !== 'liquidacion');
   const planillas = pagadas.length ? pagadas : todas;
@@ -1052,6 +1055,7 @@ function resumenPlanilla(documentos: { tipo: string | null; clasePlanilla: strin
     eps: comun(planillas.map((doc) => doc.epsPlanilla)),
     cedula: comun(planillas.map((doc) => doc.cedulaPlanilla)),
     epsSoi: comun(planillas.map((doc) => doc.epsSoiPlanilla)),
+    epsCodigo: comun(planillas.map((doc) => doc.epsCodigoPlanilla)),
   };
 }
 

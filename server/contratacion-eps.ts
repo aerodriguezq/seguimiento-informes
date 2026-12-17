@@ -110,6 +110,16 @@ export const EPS: Eps[] = [
 
 const limpio = (texto: string) => normalizeText(texto).replace(/[.]/g, '').replace(/\s+/g, ' ');
 
+// Los códigos de administradora de salud que aparecen en un texto
+// ("EPS002", "ESSC07", "CCFC33"...). El OCR a veces lee el cero como la
+// letra O ("ESSCO7"): en la parte final, la de los dígitos, se corrige.
+function codigosEnTexto(texto: string): string[] {
+  const crudos = texto.toUpperCase().match(/\b(?:EPS|ESS|CCF|EAS)[A-Z0-9]{1,5}\b/g) ?? [];
+  return crudos
+    .map((codigo) => codigo.slice(0, 3) + codigo.slice(3).replace(/O(?=[0-9O]*$)/g, '0'))
+    .filter((codigo) => /^(?:EPS|ESS|CCF|EAS)[A-Z]{0,2}\d{1,3}$/.test(codigo));
+}
+
 // La EPS que escribió la persona en la ficha ("salud total", "EPS SURA",
 // "Nueva E.P.S."), o null si no es ninguna conocida.
 export function epsConocida(nombre: string): Eps | null {
@@ -122,7 +132,7 @@ export function epsConocida(nombre: string): Eps | null {
 // nombre; "ARL SURA" no cuenta como la EPS Sura.
 export function epsEnTexto(textoOcr: string): Eps[] {
   const texto = limpio(textoOcr).replace(/\barl sura\b/g, ' ');
-  const codigos = new Set(texto.toUpperCase().match(/\b(?:EPS|ESS|CCF)[A-Z]{0,2}\d{1,3}\b/g) ?? []);
+  const codigos = new Set(codigosEnTexto(textoOcr));
   return EPS.filter((eps) => eps.codigos.some((c) => codigos.has(c)) || eps.claves.filter((re) => !re.source.startsWith('^')).some((re) => re.test(texto)));
 }
 
@@ -146,15 +156,37 @@ export function opcionSoiDeCodigo(codigo: string): string | null {
   return OPCIONES_EPS_SOI.find((opcion) => opcion.match(/^([A-Z]{3,5}\d{1,3})\s*-/)?.[1] === buscado) ?? null;
 }
 
+// Los códigos de administradora de salud que se conocen: los de la lista de
+// ACH SOI y los del catálogo de EPS. Solo esos cuentan al leer la planilla,
+// para no confundir con otro texto que se parezca a un código.
+const CODIGOS_CONOCIDOS = new Set([
+  ...Object.keys(OPCION_SOI_SIN_CODIGO),
+  ...OPCIONES_EPS_SOI.map((opcion) => opcion.match(/^([A-Z]{3,5}\d{1,3})\s*-/)?.[1]).filter((codigo): codigo is string => Boolean(codigo)),
+  ...EPS.flatMap((eps) => eps.codigos),
+]);
+
+// El código de la administradora de salud a la que se pagó, tal cual lo trae
+// la planilla ("ESSC07-ASOC. MUT. SER EMPRESA" → "ESSC07"). Es la llave para
+// buscar la EPS en ACH SOI: Mutual Ser, Coosalud, Nueva EPS... tienen
+// opciones distintas por régimen, y el certificado filtra por la exacta.
+// Solo si es uno solo (con dos códigos distintos no se adivina).
+export function codigoEpsDePlanilla(textoOcr: string): string | null {
+  const codigos = new Set(codigosEnTexto(textoOcr).filter((codigo) => CODIGOS_CONOCIDOS.has(codigo)));
+  return codigos.size === 1 ? [...codigos][0] : null;
+}
+
 // La opción EXACTA de ACH SOI a la que se pagó la salud, según el código de
-// la administradora que trae la planilla ("ESSC07-ASOC. MUT. SER EMPRESA").
-// Es más precisa que el nombre: Mutual Ser, Coosalud, Nueva EPS... tienen
-// opciones distintas por régimen, y el certificado de SOI filtra por la
-// opción exacta. Solo si es una sola.
+// la administradora que trae la planilla. null si no trae uno solo o si ACH
+// SOI no tiene ese código.
 export function epsSoiDePlanilla(textoOcr: string): string | null {
-  const codigos = textoOcr.toUpperCase().match(/\b(?:EPS|ESS|CCF|EAS)[A-Z]{0,2}\d{1,3}\b/g) ?? [];
-  const opciones = new Set(codigos.map(opcionSoiDeCodigo).filter((opcion): opcion is string => Boolean(opcion)));
-  return opciones.size === 1 ? [...opciones][0] : null;
+  const codigo = codigoEpsDePlanilla(textoOcr);
+  return codigo ? opcionSoiDeCodigo(codigo) : null;
+}
+
+// La EPS del catálogo que tiene ese código de administradora, o null.
+export function epsDeCodigo(codigo: string): Eps | null {
+  const buscado = codigo.toUpperCase().trim();
+  return EPS.find((eps) => eps.codigos.includes(buscado)) ?? null;
 }
 
 // La opción exacta de ACH SOI para la EPS de la persona: la del catálogo o,
@@ -166,9 +198,18 @@ export function opcionEpsSoi(nombre: string): string | null {
   return epsConocida(nombre)?.soi ?? null;
 }
 
-// Lo que el userscript de ACH SOI necesita para elegir la opción: el nombre
-// EXACTO de la opción (epsSoi) y, de respaldo, los códigos y el nombre.
-export function datosEpsParaPortal(nombre: string): { eps: string; epsCodigos: string[]; epsSoi: string | null } {
-  const conocida = epsConocida(nombre);
-  return { eps: conocida?.nombre ?? nombre.trim(), epsCodigos: conocida?.codigos ?? [], epsSoi: opcionEpsSoi(nombre) };
+// Lo que el userscript de ACH SOI necesita para elegir la opción: el código
+// de la administradora que trae la planilla (epsCodigoPlanilla, la llave
+// principal), el nombre EXACTO de la opción (epsSoi) y, de respaldo, los
+// códigos y el nombre.
+export function datosEpsParaPortal(nombre: string, codigoPlanilla?: string | null): { eps: string; epsCodigos: string[]; epsSoi: string | null; epsCodigoPlanilla: string | null } {
+  const codigo = codigoPlanilla ? codigoPlanilla.toUpperCase().trim() : null;
+  const conocida = epsConocida(nombre) ?? (codigo ? epsDeCodigo(codigo) : null);
+  const epsCodigos = [...new Set([...(codigo ? [codigo] : []), ...(conocida?.codigos ?? [])])];
+  return {
+    eps: conocida?.nombre ?? nombre.trim(),
+    epsCodigos,
+    epsSoi: (codigo ? opcionSoiDeCodigo(codigo) : null) ?? opcionEpsSoi(nombre),
+    epsCodigoPlanilla: codigo,
+  };
 }
