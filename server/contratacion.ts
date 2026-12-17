@@ -1003,6 +1003,7 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
       periodoPlanilla: revision?.periodo ?? null,
       epsPlanilla: revision?.eps ?? null,
       cedulaPlanilla: revision?.cedula ?? null,
+      epsSoiPlanilla: revision?.epsSoi ?? null,
       clasePlanilla: revision?.clase ?? null,
       alertas: revision?.alertas ?? [],
       sePuedeVer: sePuedeVer(row.mimeType),
@@ -1036,7 +1037,7 @@ async function datosDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<{ ep
 // operador, período de salud, EPS y cédula -- solo si todas las planillas coinciden
 // (si no, no se adivina). Cuentan las pagadas; si solo hay la liquidación
 // sin pagar, igual sirve para saber operador, período y EPS.
-function resumenPlanilla(documentos: { tipo: string | null; clasePlanilla: string | null; operadorPlanilla: string | null; periodoPlanilla: string | null; epsPlanilla: string | null; cedulaPlanilla: string | null }[]) {
+function resumenPlanilla(documentos: { tipo: string | null; clasePlanilla: string | null; operadorPlanilla: string | null; periodoPlanilla: string | null; epsPlanilla: string | null; cedulaPlanilla: string | null; epsSoiPlanilla: string | null }[]) {
   const todas = documentos.filter((doc) => doc.tipo === 'Planilla de seguridad social');
   const pagadas = todas.filter((doc) => doc.clasePlanilla !== 'liquidacion');
   const planillas = pagadas.length ? pagadas : todas;
@@ -1050,6 +1051,7 @@ function resumenPlanilla(documentos: { tipo: string | null; clasePlanilla: strin
     periodo: comun(planillas.map((doc) => doc.periodoPlanilla)),
     eps: comun(planillas.map((doc) => doc.epsPlanilla)),
     cedula: comun(planillas.map((doc) => doc.cedulaPlanilla)),
+    epsSoi: comun(planillas.map((doc) => doc.epsSoiPlanilla)),
   };
 }
 

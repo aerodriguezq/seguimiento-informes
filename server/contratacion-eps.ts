@@ -134,6 +134,29 @@ export function epsDePlanilla(textoOcr: string): string | null {
 
 const espacios = (texto: string) => texto.replace(/\s+/g, ' ').trim();
 
+// Códigos de administradora que en la lista de ACH SOI no llevan el código
+// adelante: la contributiva de Mutual Ser se ve como "MUTUAL SER EPS-S".
+const OPCION_SOI_SIN_CODIGO: Record<string, string> = { EPS048: 'MUTUAL SER EPS-S' };
+
+// La opción de ACH SOI con ese código de administradora ("ESSC07" →
+// "ESSC07 - SUBS ASOC. MUT. SER EMPRESA SOL. ESS"), o null.
+export function opcionSoiDeCodigo(codigo: string): string | null {
+  const buscado = codigo.toUpperCase().trim();
+  if (OPCION_SOI_SIN_CODIGO[buscado]) return OPCION_SOI_SIN_CODIGO[buscado];
+  return OPCIONES_EPS_SOI.find((opcion) => opcion.match(/^([A-Z]{3,5}\d{1,3})\s*-/)?.[1] === buscado) ?? null;
+}
+
+// La opción EXACTA de ACH SOI a la que se pagó la salud, según el código de
+// la administradora que trae la planilla ("ESSC07-ASOC. MUT. SER EMPRESA").
+// Es más precisa que el nombre: Mutual Ser, Coosalud, Nueva EPS... tienen
+// opciones distintas por régimen, y el certificado de SOI filtra por la
+// opción exacta. Solo si es una sola.
+export function epsSoiDePlanilla(textoOcr: string): string | null {
+  const codigos = textoOcr.toUpperCase().match(/\b(?:EPS|ESS|CCF|EAS)[A-Z]{0,2}\d{1,3}\b/g) ?? [];
+  const opciones = new Set(codigos.map(opcionSoiDeCodigo).filter((opcion): opcion is string => Boolean(opcion)));
+  return opciones.size === 1 ? [...opciones][0] : null;
+}
+
 // La opción exacta de ACH SOI para la EPS de la persona: la del catálogo o,
 // si en la ficha ya está escrita igual que en SOI, esa misma. null si no hay.
 export function opcionEpsSoi(nombre: string): string | null {

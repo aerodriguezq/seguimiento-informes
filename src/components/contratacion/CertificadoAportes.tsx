@@ -32,14 +32,14 @@ const APORTES_URL = 'https://empresas.aportesenlinea.com/Autoservicio/Certificad
 export const EVENTO_CERTIFICADO = 'contratacion:certificado-subido';
 export const EVENTO_DOCUMENTOS = 'contratacion:documentos-actualizados';
 
-export interface ResumenPlanilla { operador: string | null; periodo: string | null; eps: string | null; cedula?: string | null }
+export interface ResumenPlanilla { operador: string | null; periodo: string | null; eps: string | null; cedula?: string | null; epsSoi?: string | null }
 export interface CertificadoSubido { cuentaId: string; ok: boolean; nombreArchivo?: string; enlace?: string | null; mensaje?: string }
 
 type Operador = 'soi' | 'aportesenlinea' | 'asopagos';
 const NOMBRE_OPERADOR: Record<Operador, string> = { soi: 'ACH SOI', aportesenlinea: 'Aportes en Línea', asopagos: 'Asopagos' };
 const OPERADORES: Operador[] = ['soi', 'aportesenlinea', 'asopagos'];
 
-interface DatosConsulta { cedula: string; eps: string; mes: number; anio: number }
+interface DatosConsulta { cedula: string; eps: string; mes: number; anio: number; epsSoi?: string | null }
 
 // Certificados de SOI que esta pestaña está esperando: token → a qué cuenta
 // subirlo. En sessionStorage para que sobreviva si la persona recarga la app
@@ -79,8 +79,8 @@ function abrirSOI(datos: DatosConsulta, destino: { contratistaId: string; cuenta
   const token = nuevoToken();
   const paraElAyudante = {
     app: 'seguimiento-informes', portal: 'soi', version: 2,
-    cedula: datos.cedula, ...datosEpsParaPortal(datos.eps), mes: String(datos.mes), anio: String(datos.anio),
-    token, origen: window.location.origin,
+    cedula: datos.cedula, ...datosEpsParaPortal(datos.eps), ...(datos.epsSoi ? { epsSoi: datos.epsSoi } : {}),
+    mes: String(datos.mes), anio: String(datos.anio), token, origen: window.location.origin,
   };
   guardarPendientes({ ...leerPendientes(), [token]: { ...destino, cedula: datos.cedula, creado: Date.now(), datos: paraElAyudante } });
   abrirConNombre(SOI_URL, JSON.stringify(paraElAyudante));
@@ -321,10 +321,14 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   const epsDeLaPlanilla = Boolean(planilla?.eps);
   const epsFichaDistinta = Boolean(planilla?.eps && eps && opcionEpsSoi(eps) !== opcionEpsSoi(planilla.eps));
   const cedulaFichaDistinta = Boolean(cedulaFicha && planilla?.cedula && planilla.cedula !== cedulaFicha);
-  const epsEnSoi = epsUsada ? opcionEpsSoi(epsUsada) : null;
+  // La opción exacta de ACH SOI: por el código de la administradora en la
+  // planilla (p. ej. ESSC07, la subsidiada de Mutual Ser) o, si no lo trae,
+  // por el nombre de la EPS.
+  const epsSoiDeLaPlanilla = planilla?.epsSoi || null;
+  const epsEnSoi = epsSoiDeLaPlanilla || (epsUsada ? opcionEpsSoi(epsUsada) : null);
   const [anioUsado, mesUsado] = planilla?.periodo ? planilla.periodo.split('-').map(Number) : [periodoAnio, periodoMes];
   const periodoDeLaPlanilla = Boolean(planilla?.periodo) && (anioUsado !== periodoAnio || mesUsado !== periodoMes);
-  const datos: DatosConsulta = { cedula: cedulaUsada, eps: epsUsada, mes: mesUsado, anio: anioUsado };
+  const datos: DatosConsulta = { cedula: cedulaUsada, eps: epsUsada, mes: mesUsado, anio: anioUsado, epsSoi: epsEnSoi };
   // Solo el portal con que se pagó la planilla subida en Documentos (lo
   // dice el OCR, también si el tipo se marcó a mano). Si no se reconoce, la
   // persona lo elige una vez y queda guardado para esta cuenta.
@@ -367,7 +371,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           <div>
             <dt className="inline text-slate-400">EPS en ACH SOI: </dt>
             {epsEnSoi
-              ? <dd className="inline font-semibold">«{epsEnSoi}»</dd>
+              ? <><dd className="inline font-semibold">«{epsEnSoi}»</dd>{epsSoiDeLaPlanilla && <span className="text-slate-400"> (código de la planilla)</span>}</>
               : <dd className="inline font-semibold text-amber-700">no está en la lista de ACH SOI: elígela a mano allá</dd>}
           </div>
         )}
