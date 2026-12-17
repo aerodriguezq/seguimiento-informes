@@ -576,12 +576,24 @@ export async function handleContratacion(
         if (!row) throw new HttpError(404, 'Esa observación ya no existe.');
         const contratistaId = Number(row.contratistaId);
         await assertProject(await projectOfContratista(sql, contratistaId));
+        // Subsanación general y, si la observación señaló documentos, una
+        // por cada documento (se guarda junto a su nota, en `documentos`).
         const subsanacion = text(data.subsanacion);
-        if (!subsanacion) throw new HttpError(400, 'Escribe la subsanación.');
         if (subsanacion.length > 2000) throw new HttpError(400, 'La subsanación no puede pasar de 2.000 caracteres.');
+        const [actual] = (await sql`SELECT documentos FROM contratista_observaciones WHERE observacion_id = ${id}`) as any[];
+        const porDocumento = new Map<string, string>(
+          (Array.isArray(data.documentos) ? data.documentos : []).map((item: any) => [text(item?.key), text(item?.subsanacion)] as [string, string]),
+        );
+        const documentos = (Array.isArray(actual?.documentos) ? actual.documentos : []).map((doc: any) => {
+          const individual = porDocumento.get(String(doc?.key ?? '')) ?? '';
+          if (individual.length > 1000) throw new HttpError(400, `La subsanación de «${doc.label}» no puede pasar de 1.000 caracteres.`);
+          return individual ? { ...doc, subsanacion: individual } : doc;
+        });
+        if (!subsanacion && !documentos.some((doc: any) => doc.subsanacion)) throw new HttpError(400, 'Escribe la subsanación.');
         await sql`
           UPDATE contratista_observaciones
-          SET subsanacion_texto = ${subsanacion}, subsanacion_autor_email = ${autor}, subsanada_en = NOW()
+          SET subsanacion_texto = ${subsanacion}, documentos = ${JSON.stringify(documentos)}::jsonb,
+            subsanacion_autor_email = ${autor}, subsanada_en = NOW()
           WHERE observacion_id = ${id}
         `;
         await sincronizarObservacionesContrato(sql, contratistaId);
@@ -1324,19 +1336,32 @@ async function fetchObservacionesContrato(sql: SqlClient, contratistaId: number)
   return observaciones.map((row) => ({ ...row, id: String(row.id), documentos: Array.isArray(row.documentos) ? row.documentos : [] }));
 }
 
-// contratistas.observaciones = todas las observaciones unidas, una por línea
-// (con su subsanación si ya la tiene) -- la columna de la tabla y de la
-// plantilla de Excel. Igual que sincronizarObservaciones para cuentas_cobro.
-const sincronizarObservacionesContrato = (sql: SqlClient, contratistaId: number) => sql`
-  UPDATE contratistas SET observaciones = COALESCE((
-    SELECT string_agg(
-      CASE WHEN subsanada_en IS NULL THEN texto ELSE texto || ' — Subsanada: ' || subsanacion_texto END,
-      chr(10) ORDER BY creada_en, observacion_id
-    )
+// contratistas.observaciones = todas las observaciones unidas, una por línea,
+// con la nota de cada documento señalado y, si ya la tiene, la subsanación
+// (general y por documento) -- la columna de la tabla y de la plantilla de
+// Excel. Igual que sincronizarObservaciones para cuentas_cobro.
+export function lineaObservacionContrato(o: { texto: string; documentos: unknown; subsanacionTexto: string | null; subsanada: boolean }): string {
+  const documentos = (Array.isArray(o.documentos) ? o.documentos : []) as { label?: string; nota?: string; subsanacion?: string }[];
+  const juntar = (partes: string[]) => partes.filter(Boolean).join('; ');
+  const notas = juntar(documentos.map((doc) => (doc.nota ? `${doc.label}: ${doc.nota}` : doc.label ?? '')));
+  let linea = notas ? `${o.texto} (${notas})` : o.texto;
+  if (o.subsanada) {
+    const individuales = juntar(documentos.map((doc) => (doc.subsanacion ? `${doc.label}: ${doc.subsanacion}` : '')));
+    const subsanacion = juntar([o.subsanacionTexto ?? '', individuales]);
+    linea += ` — Subsanada${subsanacion ? `: ${subsanacion}` : ''}`;
+  }
+  return linea;
+}
+
+async function sincronizarObservacionesContrato(sql: SqlClient, contratistaId: number) {
+  const filas = (await sql`
+    SELECT texto, documentos, subsanacion_texto AS "subsanacionTexto", subsanada_en IS NOT NULL AS subsanada
     FROM contratista_observaciones WHERE contratista_id = ${contratistaId}
-  ), ''), updated_at = NOW()
-  WHERE contratista_id = ${contratistaId}
-`;
+    ORDER BY creada_en, observacion_id
+  `) as any[];
+  const observaciones = filas.map(lineaObservacionContrato).join('\n');
+  await sql`UPDATE contratistas SET observaciones = ${observaciones}, updated_at = NOW() WHERE contratista_id = ${contratistaId}`;
+}
 
 async function fetchBitacora(sql: SqlClient, cuentaId: number) {
   const observaciones = (await sql`

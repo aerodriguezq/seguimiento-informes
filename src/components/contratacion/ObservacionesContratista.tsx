@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, MessageSquarePlus, Trash2 } from 'lucide-react';
 import { DOCUMENTOS_CONTRATACION, contratacionRequest, fmtDate } from './contratacionShared';
 
-interface DocumentoObservado { key: string; label: string; nota: string }
+interface DocumentoObservado { key: string; label: string; nota: string; subsanacion?: string }
 
 interface ObservacionContrato {
   id: string;
@@ -19,23 +19,29 @@ interface ObservacionContrato {
 const fmtMomento = (fecha: string) => `${fmtDate(fecha.slice(0, 10))} ${fecha.slice(11)}`;
 
 interface SubsanarFormProps {
-  observacionId: string;
+  observacion: ObservacionContrato;
   onSubsanada: (data: ObservacionContrato[]) => void;
+  onCancelar: () => void;
 }
 
-// Formulario inline para registrar la subsanación de una observación pendiente.
-const SubsanarForm: React.FC<SubsanarFormProps> = ({ observacionId, onSubsanada }) => {
+// Formulario inline para registrar la subsanación de una observación
+// pendiente: muestra la observación general y la nota de cada documento
+// señalado, y recibe la subsanación general y una por documento.
+const SubsanarForm: React.FC<SubsanarFormProps> = ({ observacion, onSubsanada, onCancelar }) => {
   const [texto, setTexto] = useState('');
+  const [porDocumento, setPorDocumento] = useState<Record<string, string>>({});
   const [enviando, setEnviando] = useState(false);
   const [error, setError] = useState('');
+  const conDocumentos = observacion.documentos.length > 0;
 
   const enviar = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!texto.trim()) { setError('Describe qué se corrigió.'); return; }
+    const documentos = observacion.documentos.map((doc) => ({ key: doc.key, subsanacion: (porDocumento[doc.key] ?? '').trim() }));
+    if (!texto.trim() && !documentos.some((doc) => doc.subsanacion)) { setError('Describe qué se corrigió.'); return; }
     setEnviando(true);
     setError('');
     try {
-      const data = await contratacionRequest<ObservacionContrato[]>('PATCH', {}, { kind: 'contratistaObservacion', data: { observacionId, subsanacion: texto } });
+      const data = await contratacionRequest<ObservacionContrato[]>('PATCH', {}, { kind: 'contratistaObservacion', data: { observacionId: observacion.id, subsanacion: texto, documentos } });
       onSubsanada(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No fue posible guardar la subsanación.');
@@ -45,19 +51,48 @@ const SubsanarForm: React.FC<SubsanarFormProps> = ({ observacionId, onSubsanada 
   };
 
   return (
-    <form onSubmit={enviar} className="mt-2 space-y-1.5 rounded-lg border border-amber-200 bg-amber-50/60 p-2">
-      <textarea
-        rows={2}
-        value={texto}
-        onChange={(e) => setTexto(e.target.value)}
-        disabled={enviando}
-        placeholder="¿Qué se corrigió o aportó para subsanar esta observación?"
-        className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-600 disabled:bg-slate-50"
-      />
+    <form onSubmit={enviar} className="mt-2 space-y-2 rounded-lg border border-amber-200 bg-amber-50/60 p-2" aria-label="Registrar subsanación">
+      <div>
+        <p className="text-[11px] font-semibold text-slate-600">Observación general</p>
+        <p className="whitespace-pre-wrap text-xs text-slate-700">«{observacion.texto}»</p>
+        <textarea
+          rows={2}
+          value={texto}
+          onChange={(e) => setTexto(e.target.value)}
+          disabled={enviando}
+          aria-label="Subsanación general"
+          placeholder={conDocumentos ? 'Subsanación general (opcional si subsanas cada documento abajo)…' : '¿Qué se corrigió o aportó para subsanar esta observación?'}
+          className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs outline-none focus:border-blue-600 disabled:bg-slate-50"
+        />
+      </div>
+      {conDocumentos && (
+        <div>
+          <p className="text-[11px] font-semibold text-slate-600">Por documento</p>
+          <ul className="mt-1 space-y-1.5">
+            {observacion.documentos.map((doc) => (
+              <li key={doc.key} className="rounded-md border border-amber-200 bg-white p-1.5">
+                <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-800"><AlertTriangle className="h-3 w-3" /> {doc.label}</p>
+                <p className="pl-4 text-[11px] text-slate-600">{doc.nota ? `Nota: ${doc.nota}` : 'Sin nota'}</p>
+                <input
+                  value={porDocumento[doc.key] ?? ''}
+                  onChange={(e) => setPorDocumento((prev) => ({ ...prev, [doc.key]: e.target.value }))}
+                  disabled={enviando}
+                  aria-label={`Subsanación de ${doc.label}`}
+                  placeholder="¿Qué se corrigió en este documento?"
+                  className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] outline-none focus:border-blue-600 disabled:bg-slate-50"
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       {error && <p className="text-[11px] text-rose-700" role="alert">{error}</p>}
-      <button type="submit" disabled={enviando} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
-        Marcar como subsanada
-      </button>
+      <div className="flex gap-2">
+        <button type="submit" disabled={enviando} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50">
+          Marcar como subsanada
+        </button>
+        <button type="button" onClick={onCancelar} disabled={enviando} className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 hover:bg-slate-50">Cancelar</button>
+      </div>
     </form>
   );
 };
@@ -87,11 +122,12 @@ const Entrada: React.FC<EntradaProps> = ({ observacion: o, canEdit, canDelete, o
       </div>
 
       {o.documentos.length > 0 && (
-        <ul className="mt-1.5 space-y-1 border-l-2 border-amber-200 pl-2">
+        <ul className="mt-1.5 space-y-1 border-l-2 border-amber-200 pl-2" aria-label="Documentos señalados">
           {o.documentos.map((doc) => (
             <li key={doc.key} className="text-[11px] text-slate-600">
               <span className="inline-flex items-center gap-1 font-semibold text-amber-800"><AlertTriangle className="h-3 w-3" /> {doc.label}</span>
-              {doc.nota && <span className="block pl-4 text-slate-500">{doc.nota}</span>}
+              <span className="block pl-4 text-slate-600">{doc.nota ? `Nota: ${doc.nota}` : <span className="text-slate-400">Sin nota</span>}</span>
+              {doc.subsanacion && <span className="block pl-4 text-emerald-800">Subsanado: {doc.subsanacion}</span>}
             </li>
           ))}
         </ul>
@@ -100,7 +136,9 @@ const Entrada: React.FC<EntradaProps> = ({ observacion: o, canEdit, canDelete, o
       {!pendiente && (
         <div className="mt-1.5 rounded-lg border border-emerald-200 bg-emerald-50/60 p-2">
           <p className="text-[11px] text-emerald-800">{fmtMomento(o.subsanadaEn!)}{o.subsanacionAutor ? ` · ${o.subsanacionAutor}` : ''}</p>
-          <p className="whitespace-pre-wrap text-xs text-emerald-900">«{o.subsanacionTexto}»</p>
+          {o.subsanacionTexto
+            ? <p className="whitespace-pre-wrap text-xs text-emerald-900">«{o.subsanacionTexto}»</p>
+            : <p className="text-xs text-emerald-900">Subsanada documento por documento (arriba).</p>}
         </div>
       )}
 
@@ -116,7 +154,7 @@ const Entrada: React.FC<EntradaProps> = ({ observacion: o, canEdit, canDelete, o
           </button>
         )}
       </div>
-      {pendiente && canEdit && subsanando && <SubsanarForm observacionId={o.id} onSubsanada={(data) => { setSubsanando(false); onSubsanada(data); }} />}
+      {pendiente && canEdit && subsanando && <SubsanarForm observacion={o} onCancelar={() => setSubsanando(false)} onSubsanada={(data) => { setSubsanando(false); onSubsanada(data); }} />}
     </li>
   );
 };
