@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Autocompletar certificado de ACH SOI (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      2.1.0
+// @version      2.1.1
 // @description  Llena cédula, EPS, mes y año en "Certificado de aportes" de ACH SOI y, al descargar el PDF, lo manda a la app para que lo suba a la carpeta de Drive de la cuenta.
 // @match        https://servicio.nuevosoi.com.co/soi/*
 // @match        https://informes-egdn.vercel.app/*
@@ -41,7 +41,7 @@
   // En la app solo se avisa que este ayudante está instalado (la sección
   // "Certificado de aportes" muestra cómo instalarlo si no lo ve).
   if (/^((informes-egdn|seguimiento-informes)\.vercel\.app|localhost(:\d+)?)$/.test(location.host)) {
-    document.documentElement.setAttribute('data-ayudante-soi', '2.1.0');
+    document.documentElement.setAttribute('data-ayudante-soi', '2.1.1');
     window.dispatchEvent(new Event('ayudantes-portales'));
     return;
   }
@@ -73,7 +73,7 @@
   if (!datos) return;
   const olvidar = () => { try { sessionStorage.removeItem(CLAVE); } catch { /* nada */ } };
 
-  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[.]/g, '').replace(/\s+/g, ' ').trim();
+  const normalizar = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[.]/g, '').replace(/\s+/g, ' ').trim();
   const campo = (nombre) => document.getElementById(nombre) || document.getElementsByName(nombre)[0] || null;
 
   // ---- Aviso en la página -------------------------------------------------
