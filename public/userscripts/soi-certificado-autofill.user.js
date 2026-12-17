@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Autocompletar certificado de ACH SOI (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      2.3.0
+// @version      2.4.0
 // @description  Llena cédula, EPS, mes y año en "Certificado de aportes" de ACH SOI y, al descargar el PDF, lo manda a la app para que lo suba a la carpeta de Drive de la cuenta.
 // @match        https://servicio.nuevosoi.com.co/soi/*
 // @match        https://informes-egdn.vercel.app/*
@@ -44,7 +44,7 @@
   // En la app solo se avisa que este ayudante está instalado (la sección
   // "Certificado de aportes" muestra cómo instalarlo si no lo ve).
   if (/^((informes-egdn|seguimiento-informes)\.vercel\.app|localhost(:\d+)?)$/.test(location.host)) {
-    document.documentElement.setAttribute('data-ayudante-soi', '2.3.0');
+    document.documentElement.setAttribute('data-ayudante-soi', '2.4.0');
     window.dispatchEvent(new Event('ayudantes-portales'));
     return;
   }
@@ -292,7 +292,7 @@
     setTimeout(() => URL.revokeObjectURL(url), 60000);
   }
 
-  function enviarALaApp(pdf, consulta, nombre) {
+  function enviarALaApp(pdf, consulta, nombre, nota = '') {
     const origen = String(datos.origen || '');
     const app = ventanaDeLaApp();
     if (!ORIGENES_APP.some((re) => re.test(origen)) || !app || app.closed) {
@@ -310,7 +310,7 @@
       window.removeEventListener('message', alResponder);
       if (e.data.ok) {
         olvidar();
-        aviso(`listo: «${e.data.nombreArchivo}» quedó en la carpeta de Drive de la cuenta${e.data.reemplazado ? ' (reemplazó al que había)' : ''}. Ya puedes cerrar esta pestaña.`, 'ok');
+        aviso(`listo: «${e.data.nombreArchivo}» quedó en la carpeta de Drive de la cuenta${e.data.reemplazado ? ' (reemplazó al que había)' : ''}.${nota} Ya puedes cerrar esta pestaña.`, nota ? 'aviso' : 'ok');
       } else {
         aviso(`no se pudo subir a Drive: ${e.data.mensaje} El PDF quedó descargado en tu equipo.`, 'aviso');
       }
@@ -325,6 +325,48 @@
     }, 20000);
   }
 
+  // Lo que pasó en el último intento, para mostrarlo después de que ACH SOI
+  // cargue su página con el mensaje de error (este aviso se perdería).
+  const CLAVE_INTENTO = 'seguimiento-informes:soi-intento';
+  const recordarIntento = (texto) => { try { sessionStorage.setItem(CLAVE_INTENTO, texto); } catch { /* nada */ } };
+  function avisoPendiente() {
+    try {
+      const texto = sessionStorage.getItem(CLAVE_INTENTO);
+      sessionStorage.removeItem(CLAVE_INTENTO);
+      return texto;
+    } catch {
+      return null;
+    }
+  }
+
+  const mm = (mes, anio) => `${String(mes).padStart(2, '0')}/${anio}`;
+  const mesVecino = (mes, anio, paso) => {
+    const fecha = new Date(anio, mes - 1 + paso, 1);
+    return { mes: fecha.getMonth() + 1, anio: fecha.getFullYear() };
+  };
+
+  // Un envío del formulario con el período dado. PLA-08024 = "no contiene
+  // información para el filtro definido" (sin aportes con esos datos).
+  async function pedirCertificado(form, mes, anio) {
+    const campos = new FormData(form);
+    campos.set('periodoLiqSaludMes', String(mes));
+    campos.set('periodoLiqSaludAnnio', String(anio));
+    try {
+      const respuesta = await fetch(form.action, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams(campos).toString(),
+      });
+      let contenido = await respuesta.arrayBuffer();
+      if (empiezaCon(contenido, 'PK')) contenido = (await pdfDeZip(contenido)) || contenido;
+      if (empiezaCon(contenido, '%PDF-')) return { pdf: contenido };
+      return { pdf: null, sinDatos: new TextDecoder('latin1').decode(contenido).includes('PLA-08024') };
+    } catch {
+      return { pdf: null, sinDatos: false };
+    }
+  }
+
   let capturando = false;
   async function capturar(form, enviarNormal) {
     if (capturando) return;
@@ -334,31 +376,48 @@
       mes: Number((campo('periodoLiqSaludMes') || {}).value) || Number(datos.mes),
       anio: Number((campo('periodoLiqSaludAnnio') || {}).value) || Number(datos.anio),
     };
-    const nombre = `certificado-soi-${String(consulta.cedula).replace(/\D/g, '')}-${consulta.anio}-${String(consulta.mes).padStart(2, '0')}.pdf`;
+    const selEps = campo('administradoraSalud');
+    const epsElegida = selEps && selEps.selectedIndex >= 0 ? selEps.options[selEps.selectedIndex].text.replace(/\s+/g, ' ').trim() : '';
     aviso('descargando el certificado de ACH SOI…', 'info');
-    let pdf = null;
-    try {
-      const respuesta = await fetch(form.action, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams(new FormData(form)).toString(),
-      });
-      pdf = await respuesta.arrayBuffer();
-      if (empiezaCon(pdf, 'PK')) pdf = await pdfDeZip(pdf);
-    } catch (error) {
-      pdf = null;
+    let resultado = await pedirCertificado(form, consulta.mes, consulta.anio);
+    // Sin aportes en ese mes: se prueba el mes anterior y el siguiente (el
+    // período de salud de la planilla puede no ser el que se pensaba).
+    const probados = [mm(consulta.mes, consulta.anio)];
+    let otroPeriodo = null;
+    if (!resultado.pdf && resultado.sinDatos) {
+      for (const paso of [-1, 1]) {
+        const vecino = mesVecino(consulta.mes, consulta.anio, paso);
+        aviso(`no hay certificado para ${probados[0]}; probando ${mm(vecino.mes, vecino.anio)}…`, 'info');
+        probados.push(mm(vecino.mes, vecino.anio));
+        const intento = await pedirCertificado(form, vecino.mes, vecino.anio);
+        if (intento.pdf) {
+          resultado = intento;
+          otroPeriodo = vecino;
+          break;
+        }
+      }
     }
     capturando = false;
-    if (!pdf || !empiezaCon(pdf, '%PDF-')) {
-      // No es el certificado (ACH SOI respondió con un mensaje): que se vea.
-      aviso('ACH SOI no entregó un PDF con esos datos; se muestra su respuesta.', 'aviso');
+    if (!resultado.pdf) {
+      // No es el certificado (ACH SOI respondió con un mensaje): que se vea,
+      // y después de que cargue, qué se consultó.
+      recordarIntento(resultado.sinDatos
+        ? `ACH SOI no tiene certificado para la cédula ${consulta.cedula}, EPS «${epsElegida || 'sin elegir'}», en ${probados.join(', ')}. Revisa en la planilla que se haya pagado por ACH SOI, con esa cédula y esa EPS, y el período de salud que trae.`
+        : 'ACH SOI no entregó un PDF con esos datos; abajo está su respuesta.');
       enviarNormal();
       return;
     }
+    const original = mm(consulta.mes, consulta.anio);
+    if (otroPeriodo) {
+      consulta.mes = otroPeriodo.mes;
+      consulta.anio = otroPeriodo.anio;
+      elegir(campo('periodoLiqSaludMes'), [String(otroPeriodo.mes)]);
+      elegir(campo('periodoLiqSaludAnnio'), [String(otroPeriodo.anio)]);
+    }
+    const nombre = `certificado-soi-${String(consulta.cedula).replace(/\D/g, '')}-${consulta.anio}-${String(consulta.mes).padStart(2, '0')}.pdf`;
     rehabilitarBotones();
-    descargarEnEquipo(pdf, nombre);
-    enviarALaApp(pdf, consulta, nombre);
+    descargarEnEquipo(resultado.pdf, nombre);
+    enviarALaApp(resultado.pdf, consulta, nombre, otroPeriodo ? ` Ojo: para ${original} no había certificado; ACH SOI lo tiene en ${mm(consulta.mes, consulta.anio)} y se subió ese.` : '');
   }
 
   const esDescarga = (form) => /[?&]descargarSoporte=/.test(form.getAttribute('action') || '');
@@ -397,9 +456,15 @@
 
   (async () => {
     if (!datos) datos = await pedirALaApp();
+    const intentoAnterior = datos ? avisoPendiente() : null;
+    if (intentoAnterior) {
+      const mostrar = () => aviso(intentoAnterior, 'aviso');
+      if (document.body) mostrar(); else document.addEventListener('DOMContentLoaded', mostrar);
+    }
     cuandoHayaFormulario(() => {
       if (datos) {
         iniciar();
+        if (intentoAnterior) aviso(intentoAnterior, 'aviso');
         return;
       }
       aviso(ventanaDeLaApp()

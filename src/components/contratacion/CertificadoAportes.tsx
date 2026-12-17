@@ -178,7 +178,7 @@ if (typeof window !== 'undefined') {
 // y avisa con el evento "ayudantes-portales". Si a los 2 s no hay marca, se
 // da por no instalado y se muestra cómo instalarlo; si la versión es anterior
 // a la mínima, cómo actualizarlo.
-const VERSION_MINIMA: Record<Operador, string> = { soi: '2.3.0', aportesenlinea: '1.2.0', asopagos: '3.2.0' };
+const VERSION_MINIMA: Record<Operador, string> = { soi: '2.4.0', aportesenlinea: '1.2.0', asopagos: '3.2.0' };
 function versionVieja(instalada: string, minima: string): boolean {
   const a = instalada.split('.').map(Number);
   const b = minima.split('.').map(Number);
@@ -315,8 +315,12 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   const cedulaFicha = cedula.replace(/\D/g, '');
   const cedulaUsada = cedulaFicha || planilla?.cedula || '';
   const cedulaDeLaPlanilla = !cedulaFicha && Boolean(planilla?.cedula);
-  const epsUsada = eps || planilla?.eps || '';
-  const epsDeLaPlanilla = !eps && Boolean(planilla?.eps);
+  // La EPS: la de la planilla primero. El certificado se filtra por la EPS a
+  // la que se pagó; si la ficha dice otra, ACH SOI responde que no hay datos.
+  const epsUsada = planilla?.eps || eps || '';
+  const epsDeLaPlanilla = Boolean(planilla?.eps);
+  const epsFichaDistinta = Boolean(planilla?.eps && eps && opcionEpsSoi(eps) !== opcionEpsSoi(planilla.eps));
+  const cedulaFichaDistinta = Boolean(cedulaFicha && planilla?.cedula && planilla.cedula !== cedulaFicha);
   const epsEnSoi = epsUsada ? opcionEpsSoi(epsUsada) : null;
   const [anioUsado, mesUsado] = planilla?.periodo ? planilla.periodo.split('-').map(Number) : [periodoAnio, periodoMes];
   const periodoDeLaPlanilla = Boolean(planilla?.periodo) && (anioUsado !== periodoAnio || mesUsado !== periodoMes);
@@ -358,7 +362,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
       <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-600">
         <div><dt className="inline text-slate-400">Cédula: </dt><dd className="inline font-semibold">{cedulaUsada || 'sin registrar'}</dd>{cedulaDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
         <div><dt className="inline text-slate-400">Período: </dt><dd className="inline font-semibold">{NOMBRES_MES[mesUsado - 1]} {anioUsado}</dd>{periodoDeLaPlanilla && <span className="text-slate-400"> (según la planilla)</span>}</div>
-        <div><dt className="inline text-slate-400">EPS: </dt><dd className="inline font-semibold">{epsUsada || 'sin registrar'}</dd>{epsDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
+        <div><dt className="inline text-slate-400">EPS: </dt><dd className="inline font-semibold">{epsUsada || 'sin registrar'}</dd>{epsDeLaPlanilla && <span className="text-slate-400"> (según la planilla{eps ? '' : '; no está en la ficha'})</span>}</div>
         {operador === 'soi' && epsUsada && (
           <div>
             <dt className="inline text-slate-400">EPS en ACH SOI: </dt>
@@ -370,6 +374,16 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
         {operador && <div><dt className="inline text-slate-400">Operador: </dt><dd className="inline font-semibold">{NOMBRE_OPERADOR[operador]}</dd><span className="text-slate-400">{detectado ? ' (según la planilla)' : ' (elegido a mano)'}</span></div>}
       </dl>
 
+      {(epsFichaDistinta || cedulaFichaDistinta) && (
+        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-amber-800" role="note">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            La ficha no coincide con la planilla:
+            {epsFichaDistinta && <> la ficha dice EPS «{eps}» y la planilla se pagó a «{planilla?.eps}» (se usa la de la planilla).</>}
+            {cedulaFichaDistinta && <> la cédula de la ficha es {cedulaFicha} y la de la planilla {planilla?.cedula} (se usa la de la ficha: si ACH SOI no encuentra el certificado, revisa cuál es la correcta).</>}
+          </span>
+        </p>
+      )}
       {planilla === undefined && <p className="mt-2 text-[11px] text-slate-500">Revisando la planilla…</p>}
       {planilla === null && (
         <p className="mt-2 flex items-start gap-1.5 text-[11px] text-amber-800">
