@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Autocompletar certificado de ACH SOI (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      2.1.1
+// @version      2.2.0
 // @description  Llena cédula, EPS, mes y año en "Certificado de aportes" de ACH SOI y, al descargar el PDF, lo manda a la app para que lo suba a la carpeta de Drive de la cuenta.
 // @match        https://servicio.nuevosoi.com.co/soi/*
 // @match        https://informes-egdn.vercel.app/*
@@ -19,7 +19,10 @@
 //    verificación de navegador de ACH SOI, que recarga la pestaña). Aquí se
 //    pasan a sessionStorage -- de esta pestaña y de este sitio -- para que
 //    sigan disponibles si ACH SOI recarga la página (p. ej. al mostrar un
-//    error) y se borran de window.name.
+//    error) y se borran de window.name. Si no llegan (la verificación de
+//    ACH SOI pasa por otro sitio y Chrome puede borrar window.name en el
+//    camino), se le piden a la pestaña de la app que abrió esta (opener).
+//    Si aun así no hay datos, se avisa en la página: nunca queda en silencio.
 // 2. Cuando aparece el formulario, se llena. Si ACH SOI lo limpia (su página
 //    tiene una función que deja en blanco estos campos), se vuelve a llenar.
 // 3. El botón "Descargar PDF" de ACH SOI cambia la dirección del formulario
@@ -41,7 +44,7 @@
   // En la app solo se avisa que este ayudante está instalado (la sección
   // "Certificado de aportes" muestra cómo instalarlo si no lo ve).
   if (/^((informes-egdn|seguimiento-informes)\.vercel\.app|localhost(:\d+)?)$/.test(location.host)) {
-    document.documentElement.setAttribute('data-ayudante-soi', '2.1.1');
+    document.documentElement.setAttribute('data-ayudante-soi', '2.2.0');
     window.dispatchEvent(new Event('ayudantes-portales'));
     return;
   }
@@ -51,14 +54,18 @@
   const CLAVE = 'seguimiento-informes:soi';
   const VIGENCIA_MS = 3 * 60 * 60 * 1000;
 
+  function guardar(desdeApp) {
+    const datos = { ...desdeApp, recibido: Date.now() };
+    try { sessionStorage.setItem(CLAVE, JSON.stringify(datos)); } catch { /* sin sessionStorage solo se pierde al recargar */ }
+    return datos;
+  }
+
   function leerDatos() {
     try {
       const desdeApp = JSON.parse(window.name || 'null');
       if (desdeApp && desdeApp.app === 'seguimiento-informes' && desdeApp.portal === 'soi' && desdeApp.cedula) {
         window.name = '';
-        const datos = { ...desdeApp, recibido: Date.now() };
-        try { sessionStorage.setItem(CLAVE, JSON.stringify(datos)); } catch { /* sin sessionStorage solo se pierde al recargar */ }
-        return datos;
+        return guardar(desdeApp);
       }
     } catch { /* window.name de otro sitio: no es para nosotros */ }
     try {
@@ -69,8 +76,46 @@
     return null;
   }
 
-  const datos = leerDatos();
-  if (!datos) return;
+  // La pestaña de la app que abrió esta. Si el formulario estuviera dentro
+  // de un marco, es la que abrió la ventana principal.
+  function ventanaDeLaApp() {
+    try {
+      const app = window.opener || (window.top !== window ? window.top.opener : null);
+      return app && !app.closed ? app : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Plan B: pedirle los datos a la app. Responde solo a ACH SOI, con el
+  // último pedido pendiente de esa pestaña.
+  function pedirALaApp() {
+    const app = ventanaDeLaApp();
+    if (!app) return Promise.resolve(null);
+    return new Promise((resolve) => {
+      let intentos = 0;
+      let reloj = null;
+      const terminar = (respuesta) => {
+        clearInterval(reloj);
+        window.removeEventListener('message', alResponder);
+        resolve(respuesta);
+      };
+      function alResponder(e) {
+        if (e.source !== app || !ORIGENES_APP.some((re) => re.test(e.origin))) return;
+        if (!e.data || e.data.app !== 'seguimiento-informes' || e.data.tipo !== 'soi-datos') return;
+        const recibidos = e.data.datos;
+        terminar(recibidos && recibidos.cedula ? guardar({ ...recibidos, origen: e.origin }) : null);
+      }
+      const pedir = () => {
+        try { app.postMessage({ app: 'seguimiento-informes', tipo: 'soi-pedir-datos' }, '*'); } catch { /* pestaña cerrada */ }
+      };
+      window.addEventListener('message', alResponder);
+      reloj = setInterval(() => { if (++intentos >= 6) terminar(null); else pedir(); }, 1000);
+      pedir();
+    });
+  }
+
+  let datos = leerDatos();
   const olvidar = () => { try { sessionStorage.removeItem(CLAVE); } catch { /* nada */ } };
 
   const normalizar = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[.]/g, '').replace(/\s+/g, ' ').trim();
@@ -232,7 +277,7 @@
 
   function enviarALaApp(pdf, consulta, nombre) {
     const origen = String(datos.origen || '');
-    const app = window.opener;
+    const app = ventanaDeLaApp();
     if (!ORIGENES_APP.some((re) => re.test(origen)) || !app || app.closed) {
       aviso(`descargué «${nombre}», pero no encontré abierta la pestaña de la app que abrió ACH SOI. Súbelo a mano a la carpeta de Drive de la cuenta.`, 'aviso');
       return;
@@ -302,7 +347,7 @@
   const esDescarga = (form) => /[?&]descargarSoporte=/.test(form.getAttribute('action') || '');
   const submitNativo = HTMLFormElement.prototype.submit;
   HTMLFormElement.prototype.submit = function () {
-    if (esDescarga(this)) {
+    if (datos && esDescarga(this)) {
       void capturar(this, () => submitNativo.call(this));
       return;
     }
@@ -311,22 +356,38 @@
   // Por si algún día el botón envía el formulario sin pasar por submit().
   document.addEventListener('submit', (e) => {
     const form = e.target;
-    if (!(form instanceof HTMLFormElement) || !esDescarga(form)) return;
+    if (!datos || !(form instanceof HTMLFormElement) || !esDescarga(form)) return;
     e.preventDefault();
     void capturar(form, () => submitNativo.call(form));
   }, true);
 
   // ---- Arranque -----------------------------------------------------------
-  if (formularioListo()) {
-    iniciar();
-  } else {
-    // Página de verificación o formulario aún cargando: se espera hasta 60 s.
+  // Página de verificación, menú o formulario aún cargando: se espera a que
+  // aparezca el formulario hasta 10 minutos.
+  function cuandoHayaFormulario(hacer) {
+    if (formularioListo()) {
+      hacer();
+      return;
+    }
     const observador = new MutationObserver(() => {
       if (!formularioListo()) return;
       observador.disconnect();
-      iniciar();
+      hacer();
     });
     observador.observe(document.documentElement, { childList: true, subtree: true });
-    setTimeout(() => observador.disconnect(), 60000);
+    setTimeout(() => observador.disconnect(), 10 * 60 * 1000);
   }
+
+  (async () => {
+    if (!datos) datos = await pedirALaApp();
+    cuandoHayaFormulario(() => {
+      if (datos) {
+        iniciar();
+        return;
+      }
+      aviso(ventanaDeLaApp()
+        ? 'el ayudante está activo, pero la app no tiene ninguna consulta pendiente. Vuelve a la cuenta y dale «Abrir ACH SOI» para que se llene solo.'
+        : 'el ayudante está activo. Para que llene solo el certificado, ábrelo desde la cuenta en la app con el botón «Abrir ACH SOI».', 'info');
+    });
+  })();
 })();

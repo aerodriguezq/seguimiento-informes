@@ -44,7 +44,9 @@ interface DatosConsulta { cedula: string; eps: string; mes: number; anio: number
 // Certificados de SOI que esta pestaña está esperando: token → a qué cuenta
 // subirlo. En sessionStorage para que sobreviva si la persona recarga la app
 // mientras está en ACH SOI.
-interface Pendiente { contratistaId: string; cuentaId: string; cedula: string; creado: number }
+// `datos` es lo mismo que viaja en window.name: si se pierde en el camino
+// (la verificación de ACH SOI pasa por otro sitio), el ayudante lo pide aquí.
+interface Pendiente { contratistaId: string; cuentaId: string; cedula: string; creado: number; datos?: Record<string, unknown> }
 const PENDIENTES_KEY = 'certificadosSoiPendientes';
 const VIGENCIA_MS = 3 * 60 * 60 * 1000;
 
@@ -75,12 +77,13 @@ function abrirConNombre(url: string, nombre: string) {
 
 function abrirSOI(datos: DatosConsulta, destino: { contratistaId: string; cuentaId: string }) {
   const token = nuevoToken();
-  guardarPendientes({ ...leerPendientes(), [token]: { ...destino, cedula: datos.cedula, creado: Date.now() } });
-  abrirConNombre(SOI_URL, JSON.stringify({
+  const paraElAyudante = {
     app: 'seguimiento-informes', portal: 'soi', version: 2,
     cedula: datos.cedula, ...datosEpsParaPortal(datos.eps), mes: String(datos.mes), anio: String(datos.anio),
     token, origen: window.location.origin,
-  }));
+  };
+  guardarPendientes({ ...leerPendientes(), [token]: { ...destino, cedula: datos.cedula, creado: Date.now(), datos: paraElAyudante } });
+  abrirConNombre(SOI_URL, JSON.stringify(paraElAyudante));
 }
 
 function abrirAsopagos(datos: DatosConsulta) {
@@ -155,14 +158,36 @@ async function recibirCertificado(event: MessageEvent) {
   }
 }
 
+// El ayudante de ACH SOI no recibió los datos por window.name: se le
+// entregan los de la consulta más reciente que abrió esta pestaña.
+function entregarDatosSOI(event: MessageEvent) {
+  if (event.origin !== SOI_ORIGEN || event.data?.app !== 'seguimiento-informes' || event.data?.tipo !== 'soi-pedir-datos') return;
+  const ultima = Object.values(leerPendientes()).filter((p) => p.datos).sort((a, b) => b.creado - a.creado)[0];
+  (event.source as Window | null)?.postMessage({ app: 'seguimiento-informes', tipo: 'soi-datos', datos: ultima?.datos ?? null }, event.origin);
+}
+
 // Se escucha mientras la app esté abierta (no solo mientras se ve la
 // cuenta): la persona puede seguir navegando mientras descarga en ACH SOI.
-if (typeof window !== 'undefined') window.addEventListener('message', (event) => { void recibirCertificado(event); });
+if (typeof window !== 'undefined') {
+  window.addEventListener('message', (event) => { void recibirCertificado(event); });
+  window.addEventListener('message', entregarDatosSOI);
+}
 
 // ¿Está instalado en este navegador el ayudante (userscript) de cada
-// portal? Cada uno, al correr en la app, marca <html data-ayudante-soi="2.1.0">
+// portal? Cada uno, al correr en la app, marca <html data-ayudante-soi="2.2.0">
 // y avisa con el evento "ayudantes-portales". Si a los 2 s no hay marca, se
-// da por no instalado y se muestra cómo instalarlo.
+// da por no instalado y se muestra cómo instalarlo; si la versión es anterior
+// a la mínima, cómo actualizarlo.
+const VERSION_MINIMA: Record<Operador, string> = { soi: '2.2.0', aportesenlinea: '1.2.0', asopagos: '3.2.0' };
+function versionVieja(instalada: string, minima: string): boolean {
+  const a = instalada.split('.').map(Number);
+  const b = minima.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0);
+  }
+  return false;
+}
+type EstadoAyudante = 'ok' | 'falta' | 'viejo' | undefined;
 const ARCHIVO_AYUDANTE: Record<Operador, string> = {
   soi: '/userscripts/soi-certificado-autofill.user.js',
   aportesenlinea: '/userscripts/aportes-en-linea-autofill.user.js',
@@ -170,11 +195,12 @@ const ARCHIVO_AYUDANTE: Record<Operador, string> = {
 };
 const TAMPERMONKEY_URL = 'https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo';
 
-function useAyudantes(): Record<Operador, boolean | undefined> {
+function useAyudantes(): Record<Operador, EstadoAyudante> {
   const leer = (definitivo: boolean) => Object.fromEntries(OPERADORES.map((op) => {
-    const instalado = document.documentElement.hasAttribute(`data-ayudante-${op}`);
-    return [op, instalado ? true : definitivo ? false : undefined];
-  })) as Record<Operador, boolean | undefined>;
+    const version = document.documentElement.getAttribute(`data-ayudante-${op}`);
+    if (version !== null) return [op, versionVieja(version, VERSION_MINIMA[op]) ? 'viejo' : 'ok'];
+    return [op, definitivo ? 'falta' : undefined];
+  })) as Record<Operador, EstadoAyudante>;
   const [estado, setEstado] = useState(() => leer(false));
   useEffect(() => {
     const actualizar = () => setEstado(leer(true));
@@ -185,10 +211,12 @@ function useAyudantes(): Record<Operador, boolean | undefined> {
   return estado;
 }
 
-const InstalarAyudantes: React.FC<{ faltan: Operador[] }> = ({ faltan }) => (
-  <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900" role="note" aria-label="Instalar el ayudante">
+const InstalarAyudantes: React.FC<{ faltan: Operador[]; actualizar?: boolean }> = ({ faltan, actualizar = false }) => (
+  <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900" role="note" aria-label={actualizar ? 'Actualizar el ayudante' : 'Instalar el ayudante'}>
     <p className="font-semibold">
-      Falta instalar en este navegador el ayudante de {faltan.map((op) => NOMBRE_OPERADOR[op]).join(' y ')}: sin él, el portal abre vacío{faltan.includes('soi') ? ' y el PDF no se sube solo a Drive' : ''}.
+      {actualizar
+        ? <>El ayudante de {faltan.map((op) => NOMBRE_OPERADOR[op]).join(' y ')} de este navegador es una versión anterior: puede dejar el portal vacío. Actualízalo (abajo, «Instalar» reemplaza el anterior).</>
+        : <>Falta instalar en este navegador el ayudante de {faltan.map((op) => NOMBRE_OPERADOR[op]).join(' y ')}: sin él, el portal abre vacío{faltan.includes('soi') ? ' y el PDF no se sube solo a Drive' : ''}.</>}
     </p>
     <ol className="mt-1.5 list-decimal space-y-1 pl-4">
       <li>
@@ -356,7 +384,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           )}
         </div>
       )}
-      {operador && ayudantes[operador] === false && <InstalarAyudantes faltan={[operador]} />}
+      {operador && (ayudantes[operador] === 'falta' || ayudantes[operador] === 'viejo') && <InstalarAyudantes faltan={[operador]} actualizar={ayudantes[operador] === 'viejo'} />}
       {operador === 'aportesenlinea' && faltaParaAportes.length > 0 && (
         <p className="mt-1.5 text-[11px] text-amber-700">Para Aportes en Línea falta {faltaParaAportes.join(' y ')} en la ficha: esos campos hay que llenarlos a mano.</p>
       )}
