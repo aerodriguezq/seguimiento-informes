@@ -210,6 +210,24 @@ const InstalarAyudantes: React.FC<{ faltan: Operador[] }> = ({ faltan }) => (
   </div>
 );
 
+// Operador elegido a mano cuando el OCR no lo reconoce (por cuenta, en este
+// navegador).
+const ELEGIDO_KEY = (cuentaId: string) => `certificadoOperador:${cuentaId}`;
+function operadorElegido(cuentaId: string): Operador | null {
+  try {
+    const valor = localStorage.getItem(ELEGIDO_KEY(cuentaId));
+    return (OPERADORES as string[]).includes(valor ?? '') ? (valor as Operador) : null;
+  } catch {
+    return null;
+  }
+}
+function guardarOperadorElegido(cuentaId: string, op: Operador | null) {
+  try {
+    if (op) localStorage.setItem(ELEGIDO_KEY(cuentaId), op);
+    else localStorage.removeItem(ELEGIDO_KEY(cuentaId));
+  } catch { /* sin localStorage se elige cada vez */ }
+}
+
 const NOMBRES_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 interface CertificadoAportesProps {
@@ -226,9 +244,8 @@ interface CertificadoAportesProps {
 
 export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contratistaId, cuentaId, cedula, eps, fechaExpedicionCedula, mes, periodoMes, periodoAnio, canUsar }) => {
   const [planilla, setPlanilla] = useState<ResumenPlanilla | null | undefined>(undefined); // undefined = aún sin cargar
-  const [verTodos, setVerTodos] = useState(false);
-  const [cargando, setCargando] = useState(false);
-  const [error, setError] = useState<{ mensaje: string; enlaceManual: string | null } | null>(null);
+  const [elegido, setElegido] = useState<Operador | null>(() => operadorElegido(cuentaId));
+  const [error, setError] = useState<{ mensaje: string } | null>(null);
   const [subido, setSubido] = useState<{ nombreArchivo: string; enlace: string | null } | null>(null);
   const [esperando, setEsperando] = useState(false);
   const ayudantes = useAyudantes();
@@ -250,7 +267,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
         setError(null);
         setSubido({ nombreArchivo: detalle.nombreArchivo ?? '', enlace: detalle.enlace ?? null });
       } else {
-        setError({ mensaje: detalle.mensaje ?? 'No fue posible subirlo a Drive.', enlaceManual: null });
+        setError({ mensaje: detalle.mensaje ?? 'No fue posible subirlo a Drive.' });
       }
     };
     window.addEventListener(EVENTO_DOCUMENTOS, alActualizar);
@@ -272,30 +289,14 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   const [anioUsado, mesUsado] = planilla?.periodo ? planilla.periodo.split('-').map(Number) : [periodoAnio, periodoMes];
   const periodoDeLaPlanilla = Boolean(planilla?.periodo) && (anioUsado !== periodoAnio || mesUsado !== periodoMes);
   const datos: DatosConsulta = { cedula, eps: epsUsada, mes: mesUsado, anio: anioUsado };
-  const operador = (OPERADORES as string[]).includes(planilla?.operador ?? '') ? (planilla!.operador as Operador) : null;
-  const mostrados = operador && !verTodos ? [operador] : OPERADORES;
-
-  const subirSOI = async () => {
-    setCargando(true);
-    setError(null);
-    setSubido(null);
-    try {
-      const response = await fetch('/api/catalogs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ kind: 'contratacionCertificado', data: { contratistaId, cuentaId, portal: 'soi', mes: mesUsado, anio: anioUsado } }),
-      });
-      const payload = await response.json().catch(() => null);
-      if (!response.ok) {
-        setError({ mensaje: payload?.errors?.[0] || 'No fue posible subir el certificado.', enlaceManual: payload?.meta?.enlaceManual ?? null });
-        return;
-      }
-      setSubido({ nombreArchivo: payload.data.nombreArchivo, enlace: payload.data.enlace ?? null });
-    } catch {
-      setError({ mensaje: 'No fue posible subir el certificado.', enlaceManual: null });
-    } finally {
-      setCargando(false);
-    }
+  // Solo el portal con que se pagó la planilla subida en Documentos (lo
+  // dice el OCR, también si el tipo se marcó a mano). Si no se reconoce, la
+  // persona lo elige una vez y queda guardado para esta cuenta.
+  const detectado = (OPERADORES as string[]).includes(planilla?.operador ?? '') ? (planilla!.operador as Operador) : null;
+  const operador = detectado ?? (planilla ? elegido : null);
+  const elegir = (op: Operador | null) => {
+    setElegido(op);
+    guardarOperadorElegido(cuentaId, op);
   };
 
   const abrir = (op: Operador) => {
@@ -319,36 +320,44 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
     <section className="mt-4 border-t border-blue-100 pt-3" aria-label={`Certificado de aportes de ${mes}`}>
       <h5 className="flex items-center gap-1.5 text-[13px] font-semibold text-[#1a7fe0]"><FileDown className="h-4 w-4" /> Certificado de aportes</h5>
       <p className="mt-1 text-[11px] text-slate-500">
-        Se abre el portal con los datos ya puestos (con los userscripts instalados).
-        {(!operador || mostrados.includes('soi')) && ' En ACH SOI, al descargar el PDF se sube solo a la carpeta de Drive de esta cuenta.'}
+        Se abre el portal de la planilla con los datos ya puestos (con el ayudante instalado).
+        {operador === 'soi' && ' En ACH SOI, al descargar el PDF se sube solo a la carpeta de Drive de esta cuenta.'}
       </p>
       <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-600">
         <div><dt className="inline text-slate-400">Período: </dt><dd className="inline font-semibold">{NOMBRES_MES[mesUsado - 1]} {anioUsado}</dd>{periodoDeLaPlanilla && <span className="text-slate-400"> (según la planilla)</span>}</div>
         <div><dt className="inline text-slate-400">EPS: </dt><dd className="inline font-semibold">{epsUsada || 'sin registrar'}</dd>{epsDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
-        {operador && <div><dt className="inline text-slate-400">Operador: </dt><dd className="inline font-semibold">{NOMBRE_OPERADOR[operador]}</dd><span className="text-slate-400"> (según la planilla)</span></div>}
+        {operador && <div><dt className="inline text-slate-400">Operador: </dt><dd className="inline font-semibold">{NOMBRE_OPERADOR[operador]}</dd><span className="text-slate-400">{detectado ? ' (según la planilla)' : ' (elegido a mano)'}</span></div>}
       </dl>
 
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {mostrados.map((op) => (
-          <button key={op} type="button" onClick={() => abrir(op)} className={op === mostrados[0] ? BOTON_PRINCIPAL : BOTON}
-            title={op === 'soi' ? 'Abre ACH SOI con la cédula, la EPS y el período puestos. Al descargar el PDF, se sube solo a Drive.' : op === 'aportesenlinea' ? 'Abre Aportes en Línea con los datos puestos; falta resolver el reCAPTCHA.' : 'Abre Asopagos con los datos puestos; falta resolver el captcha de imagen.'}>
-            <ExternalLink className="h-3.5 w-3.5" /> Abrir {NOMBRE_OPERADOR[op]}
+      {planilla === undefined && <p className="mt-2 text-[11px] text-slate-500">Revisando la planilla…</p>}
+      {planilla === null && (
+        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-amber-800">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Sube y lee la planilla de seguridad social en Documentos: según su operador (ACH SOI, Aportes en Línea o Asopagos) aparece aquí el botón de ese portal.
+        </p>
+      )}
+      {planilla && !detectado && !operador && (
+        <div className="mt-2 text-[11px] text-amber-800">
+          <p className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> No se reconoció en qué portal se pagó la planilla. Elige cuál es (queda guardado para esta cuenta):</p>
+          <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Operador de la planilla">
+            {OPERADORES.map((op) => (
+              <button key={op} type="button" onClick={() => elegir(op)} className={BOTON}>{NOMBRE_OPERADOR[op]}</button>
+            ))}
+          </div>
+        </div>
+      )}
+      {operador && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => abrir(operador)} className={BOTON_PRINCIPAL}
+            title={operador === 'soi' ? 'Abre ACH SOI con la cédula, la EPS y el período puestos. Al descargar el PDF, se sube solo a Drive.' : operador === 'aportesenlinea' ? 'Abre Aportes en Línea con los datos puestos; falta resolver el reCAPTCHA.' : 'Abre Asopagos con los datos puestos; falta resolver el captcha de imagen.'}>
+            <ExternalLink className="h-3.5 w-3.5" /> Abrir {NOMBRE_OPERADOR[operador]}
           </button>
-        ))}
-        {operador && (
-          <button type="button" onClick={() => setVerTodos((v) => !v)} className="text-[11px]! font-semibold! text-blue-700 hover:underline">
-            {verTodos ? 'Solo el de la planilla' : 'Otro operador'}
-          </button>
-        )}
-        {mostrados.includes('soi') && (
-          <button type="button" onClick={() => void subirSOI()} disabled={cargando} className={BOTON} title="Consulta ACH SOI desde el servidor. Hoy su verificación de navegador casi siempre lo impide.">
-            {cargando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
-            Intentar en automático
-          </button>
-        )}
-      </div>
-      {mostrados.some((op) => ayudantes[op] === false) && <InstalarAyudantes faltan={mostrados.filter((op) => ayudantes[op] === false)} />}
-      {mostrados.includes('aportesenlinea') && faltaParaAportes.length > 0 && (
+          {!detectado && (
+            <button type="button" onClick={() => elegir(null)} className="text-[11px]! font-semibold! text-blue-700 hover:underline">Cambiar operador</button>
+          )}
+        </div>
+      )}
+      {operador && ayudantes[operador] === false && <InstalarAyudantes faltan={[operador]} />}
+      {operador === 'aportesenlinea' && faltaParaAportes.length > 0 && (
         <p className="mt-1.5 text-[11px] text-amber-700">Para Aportes en Línea falta {faltaParaAportes.join(' y ')} en la ficha: esos campos hay que llenarlos a mano.</p>
       )}
 
@@ -377,11 +386,6 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             ACH SOI: {error.mensaje}
-            {error.enlaceManual === SOI_URL && (
-              <button type="button" onClick={() => abrir('soi')} className="ml-1 inline-flex items-center gap-1 text-xs! font-semibold! text-blue-700 hover:underline">
-                Abrir ACH SOI con los datos <ExternalLink className="h-3 w-3" />
-              </button>
-            )}
           </span>
         </p>
       )}
