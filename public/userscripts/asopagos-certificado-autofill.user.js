@@ -1,9 +1,13 @@
 // ==UserScript==
 // @name         Autocompletar certificado de Asopagos (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      3.1.0
+// @version      3.2.0
 // @description  Rellena cédula, año y mes en el formulario de "Consulta de certificación de pago" de Asopagos. El captcha de imagen y el botón "Consultar" los resuelve la persona.
 // @match        https://www.enlace-apb.com/interssi/descargarCertificacionPago.jsp*
+// @match        https://informes-egdn.vercel.app/*
+// @match        https://seguimiento-informes.vercel.app/*
+// @downloadURL  https://informes-egdn.vercel.app/userscripts/asopagos-certificado-autofill.user.js
+// @updateURL    https://informes-egdn.vercel.app/userscripts/asopagos-certificado-autofill.user.js
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
@@ -28,6 +32,14 @@
 
 (function () {
   'use strict';
+
+  // En la app solo se avisa que este ayudante está instalado (la sección
+  // "Certificado de aportes" muestra cómo instalarlo si no lo ve).
+  if (/^((informes-egdn|seguimiento-informes)\.vercel\.app|localhost(:\d+)?)$/.test(location.host)) {
+    document.documentElement.setAttribute('data-ayudante-asopagos', '3.2.0');
+    window.dispatchEvent(new Event('ayudantes-portales'));
+    return;
+  }
 
   // Los datos se guardan también en sessionStorage (de este sitio y esta
   // pestaña): si el captcha falla, Asopagos recarga el formulario y, como

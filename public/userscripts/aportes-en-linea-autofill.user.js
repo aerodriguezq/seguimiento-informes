@@ -1,9 +1,13 @@
 // ==UserScript==
 // @name         Autocompletar Aportes en Línea (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      1.1.0
+// @version      1.2.0
 // @description  Rellena cédula, EPS, fecha de expedición y período en el formulario de certificado de Aportes en Línea con los datos que trae el enlace de la app. El reCAPTCHA y el botón "Generar certificado" los resuelve la persona.
 // @match        https://empresas.aportesenlinea.com/Autoservicio/CertificadoAportes.aspx*
+// @match        https://informes-egdn.vercel.app/*
+// @match        https://seguimiento-informes.vercel.app/*
+// @downloadURL  https://informes-egdn.vercel.app/userscripts/aportes-en-linea-autofill.user.js
+// @updateURL    https://informes-egdn.vercel.app/userscripts/aportes-en-linea-autofill.user.js
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
@@ -30,6 +34,14 @@
 
 (function () {
   'use strict';
+
+  // En la app solo se avisa que este ayudante está instalado (la sección
+  // "Certificado de aportes" muestra cómo instalarlo si no lo ve).
+  if (/^((informes-egdn|seguimiento-informes)\.vercel\.app|localhost(:\d+)?)$/.test(location.host)) {
+    document.documentElement.setAttribute('data-ayudante-aportesenlinea', '1.2.0');
+    window.dispatchEvent(new Event('ayudantes-portales'));
+    return;
+  }
 
   const CLAVE = 'seguimiento-informes:aportesenlinea';
   const VIGENCIA_MS = 60 * 60 * 1000;

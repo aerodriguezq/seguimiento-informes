@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         Autocompletar login de Asopagos (Seguimiento de Informes)
 // @namespace    seguimiento-informes
-// @version      1.0.0
+// @version      1.0.1
 // @description  Rellena el usuario y la clave en la pantalla de inicio de sesión de Asopagos/Interssi. El captcha (la imagen de 4 caracteres) y el botón de entrar los resuelve la persona.
 // @match        https://www.enlace-apb.com/interssi/*
+// @downloadURL  https://informes-egdn.vercel.app/userscripts/asopagos-login-autofill.user.js
+// @updateURL    https://informes-egdn.vercel.app/userscripts/asopagos-login-autofill.user.js
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue

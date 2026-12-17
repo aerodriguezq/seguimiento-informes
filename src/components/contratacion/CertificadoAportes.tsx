@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ExternalLink, FileDown, Loader2 } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileDown, Loader2 } from 'lucide-react';
 import { contratacionRequest } from './contratacionShared';
 import { datosEpsParaPortal } from '../../../server/contratacion-eps';
 
@@ -10,7 +10,8 @@ import { datosEpsParaPortal } from '../../../server/contratacion-eps';
 // - Aportes en Línea: su formulario tiene reCAPTCHA.
 // - Asopagos: su formulario tiene un captcha de imagen.
 // Por eso cada botón abre el portal en el navegador de la persona y, con los
-// userscripts de tools/userscripts instalados (Tampermonkey, una sola vez),
+// ayudantes de public/userscripts instalados (Tampermonkey, una sola vez; la
+// app los sirve en /userscripts/… para instalarlos con un clic),
 // el formulario queda lleno. En ACH SOI además, al descargar el PDF, el
 // userscript se lo devuelve a esta pestaña y la app lo sube sola a la
 // carpeta de Drive de la cuenta (recibirCertificado, más abajo).
@@ -158,6 +159,57 @@ async function recibirCertificado(event: MessageEvent) {
 // cuenta): la persona puede seguir navegando mientras descarga en ACH SOI.
 if (typeof window !== 'undefined') window.addEventListener('message', (event) => { void recibirCertificado(event); });
 
+// ¿Está instalado en este navegador el ayudante (userscript) de cada
+// portal? Cada uno, al correr en la app, marca <html data-ayudante-soi="2.1.0">
+// y avisa con el evento "ayudantes-portales". Si a los 2 s no hay marca, se
+// da por no instalado y se muestra cómo instalarlo.
+const ARCHIVO_AYUDANTE: Record<Operador, string> = {
+  soi: '/userscripts/soi-certificado-autofill.user.js',
+  aportesenlinea: '/userscripts/aportes-en-linea-autofill.user.js',
+  asopagos: '/userscripts/asopagos-certificado-autofill.user.js',
+};
+const TAMPERMONKEY_URL = 'https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo';
+
+function useAyudantes(): Record<Operador, boolean | undefined> {
+  const leer = (definitivo: boolean) => Object.fromEntries(OPERADORES.map((op) => {
+    const instalado = document.documentElement.hasAttribute(`data-ayudante-${op}`);
+    return [op, instalado ? true : definitivo ? false : undefined];
+  })) as Record<Operador, boolean | undefined>;
+  const [estado, setEstado] = useState(() => leer(false));
+  useEffect(() => {
+    const actualizar = () => setEstado(leer(true));
+    window.addEventListener('ayudantes-portales', actualizar);
+    const espera = window.setTimeout(actualizar, 2000);
+    return () => { window.removeEventListener('ayudantes-portales', actualizar); window.clearTimeout(espera); };
+  }, []);
+  return estado;
+}
+
+const InstalarAyudantes: React.FC<{ faltan: Operador[] }> = ({ faltan }) => (
+  <div className="mt-2 rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900" role="note" aria-label="Instalar el ayudante">
+    <p className="font-semibold">
+      Falta instalar en este navegador el ayudante de {faltan.map((op) => NOMBRE_OPERADOR[op]).join(' y ')}: sin él, el portal abre vacío{faltan.includes('soi') ? ' y el PDF no se sube solo a Drive' : ''}.
+    </p>
+    <ol className="mt-1.5 list-decimal space-y-1 pl-4">
+      <li>
+        Instala la extensión <a href={TAMPERMONKEY_URL} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 hover:underline">Tampermonkey</a> (una sola vez).
+        En Chrome, abre los detalles de la extensión y activa «Permitir secuencias de comandos de usuario» (en versiones anteriores, el «Modo de desarrollador» en chrome://extensions).
+      </li>
+      <li>
+        Dale clic aquí y, en la pestaña que abre Tampermonkey, «Instalar»:
+        <span className="mt-1 flex flex-wrap gap-1.5">
+          {faltan.map((op) => (
+            <a key={op} href={ARCHIVO_AYUDANTE[op]} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md bg-amber-600 px-2 py-1 font-bold text-white hover:bg-amber-700">
+              <Download className="h-3 w-3" /> Instalar ayudante de {NOMBRE_OPERADOR[op]}
+            </a>
+          ))}
+        </span>
+      </li>
+      <li>Recarga esta página: este aviso desaparece cuando el ayudante quedó instalado. Se actualiza solo cuando haya versiones nuevas.</li>
+    </ol>
+  </div>
+);
+
 const NOMBRES_MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 interface CertificadoAportesProps {
@@ -179,6 +231,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   const [error, setError] = useState<{ mensaje: string; enlaceManual: string | null } | null>(null);
   const [subido, setSubido] = useState<{ nombreArchivo: string; enlace: string | null } | null>(null);
   const [esperando, setEsperando] = useState(false);
+  const ayudantes = useAyudantes();
 
   useEffect(() => {
     let vivo = true;
@@ -294,6 +347,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           </button>
         )}
       </div>
+      {mostrados.some((op) => ayudantes[op] === false) && <InstalarAyudantes faltan={mostrados.filter((op) => ayudantes[op] === false)} />}
       {mostrados.includes('aportesenlinea') && faltaParaAportes.length > 0 && (
         <p className="mt-1.5 text-[11px] text-amber-700">Para Aportes en Línea falta {faltaParaAportes.join(' y ')} en la ficha: esos campos hay que llenarlos a mano.</p>
       )}
