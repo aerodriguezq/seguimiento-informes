@@ -157,11 +157,23 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
     <section className="mt-4 border-t border-blue-100 pt-3" aria-label={`Certificado de aportes de ${mes}`}>
       <h5 className="flex items-center gap-1.5 text-[13px] font-semibold text-[#1a7fe0]"><FileDown className="h-4 w-4" /> Certificado de aportes</h5>
       <p className="mt-1 text-[11px] text-slate-500">
-        Se consulta en vivo con la cédula y la EPS de la persona (pestaña Datos del contratista), para el mes de esta cuenta, y se sube directo a la carpeta de Drive de esta cuenta.
+        {mostrarBotonSOI
+          ? 'ACH SOI pide verificar el navegador y ya no deja consultar en automático: «Abrir ACH SOI» lo abre con la cédula, la EPS y el mes de esta cuenta ya puestos (con el userscript instalado). Descarga el PDF y súbelo a la carpeta de Drive de esta cuenta.'
+          : 'Con la cédula y la EPS de la persona (pestaña Datos del contratista), para el mes de esta cuenta.'}
         {manualDetectado && ` Identificado por la planilla subida en Documentos: ${manualDetectado.label}.`}
       </p>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
+        {mostrarBotonSOI && (
+          <button
+            type="button"
+            onClick={() => abrirSOI({ cedula, eps, mes: periodoMes, anio: periodoAnio })}
+            title="Abre ACH SOI en otra pestaña. Con el userscript instalado (ver tools/userscripts), llega con la cédula, la EPS y el período ya puestos: solo falta descargar el PDF."
+            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px]! font-bold! text-white hover:bg-blue-700"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Abrir ACH SOI (a mano)
+          </button>
+        )}
         {mostrarBotonSOI && (
           <button
             type="button"
@@ -170,17 +182,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50 disabled:opacity-50"
           >
             {cargando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <FileDown className="h-3.5 w-3.5" />}
-            Subir certificado de ACH SOI a Drive
-          </button>
-        )}
-        {mostrarBotonSOI && (
-          <button
-            type="button"
-            onClick={() => abrirSOI({ cedula, eps, mes: periodoMes, anio: periodoAnio })}
-            title="Abre ACH SOI en otra pestaña. Con el userscript instalado (ver tools/userscripts), llega con la cédula, la EPS y el período ya puestos: solo falta descargar el PDF."
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"
-          >
-            <ExternalLink className="h-3.5 w-3.5" /> Abrir ACH SOI (a mano)
+            Intentar subirlo a Drive en automático
           </button>
         )}
         {manualesAMostrar.map((m) => {
@@ -222,6 +224,11 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             ACH SOI: {error.mensaje}
+            {error.enlaceManual === SOI_URL && (
+              <button type="button" onClick={() => abrirSOI({ cedula, eps, mes: periodoMes, anio: periodoAnio })} className="ml-1 inline-flex items-center gap-1 text-xs! font-semibold! text-blue-700 hover:underline">
+                Abrir ACH SOI con los datos <ExternalLink className="h-3 w-3" />
+              </button>
+            )}
             {error.enlaceManual && error.enlaceManual !== SOI_URL && (
               <a href={error.enlaceManual} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline">
                 Hacerlo a mano <ExternalLink className="h-3 w-3" />
