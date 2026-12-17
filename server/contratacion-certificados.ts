@@ -101,6 +101,16 @@ const SOI_TIPOS_DOCUMENTO: Record<string, string> = {
   'tarjeta de identidad': '3',
 };
 
+// Desde el 2026-12-16, ACH SOI responde siempre con una verificación de
+// navegador de Radware ("Verifying your browser before proceeding...") que
+// exige ejecutar JavaScript: una consulta desde el servidor no la pasa. Se
+// reconoce para decirlo claro (antes se reportaba como "no fue posible
+// iniciar la consulta") y la pantalla ofrece abrir ACH SOI en el navegador
+// de la persona con los datos ya puestos (soi-certificado-autofill.user.js).
+const esVerificacionAntiRobots = (html: string) => /radware page|verifying your browser|perfdrive|shieldsquare/i.test(html);
+
+export const MENSAJE_BLOQUEO_SOI = 'Pide verificar el navegador (protección anti-robots), así que no deja consultar en automático. Usa «Abrir ACH SOI (a mano)»: abre el sitio con los datos ya puestos.';
+
 export async function descargarCertificadoSOI(d: DatosCertificado): Promise<CertificadoDescargado> {
   // El sitio tiene protección anti-robots (Reblaze/perfdrive): a veces, en vez
   // del formulario real, devuelve una página "cascarón" sin ningún campo
@@ -123,10 +133,12 @@ export async function descargarCertificadoSOI(d: DatosCertificado): Promise<Cert
     sesion = cookies.map((c) => c.split(';')[0]).find((c) => c.startsWith('nuevoSoiAchColombiaSessionID='));
     epsOpciones = extraerOpcionesSelect(html, 'administradoraSalud');
   }
-  if (!sesion) throw new CertificadoError('No fue posible iniciar la consulta en ACH SOI.', SOI_URL);
+  // El bloqueo se revisa primero: con él tampoco llega la cookie de sesión.
+  if (epsOpciones.length === 0 && esVerificacionAntiRobots(html)) throw new CertificadoError(MENSAJE_BLOQUEO_SOI, SOI_URL);
   if (epsOpciones.length === 0) {
-    throw new CertificadoError('ACH SOI bloqueó la consulta automática (protección anti-robots). Inténtalo de nuevo en unos minutos o hazlo a mano.', SOI_URL);
+    throw new CertificadoError('No mostró su formulario (puede ser su protección anti-robots). Inténtalo de nuevo en unos minutos o usa «Abrir ACH SOI (a mano)».', SOI_URL);
   }
+  if (!sesion) throw new CertificadoError('No fue posible iniciar la consulta en ACH SOI.', SOI_URL);
 
   const tipoDocumentoCod = SOI_TIPOS_DOCUMENTO[normalizar(d.tipoDocumento)] ?? '1';
   const epsCod = buscarOpcion(epsOpciones, d.eps);

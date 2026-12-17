@@ -34,6 +34,26 @@ const MANUALES: { key: string; label: string; url: string; motivo: string }[] = 
   { key: 'asopagos', label: 'Asopagos', url: 'https://www.enlace-apb.com/interssi/', motivo: 'su formulario pide resolver un captcha de imagen' },
 ];
 
+// ACH SOI: desde el 2026-12-16 su sitio pide verificar el navegador
+// (Radware) y la consulta automática ya no pasa. Se abre en el navegador de
+// la persona -- ahí la verificación pasa sola -- con los datos en
+// window.name, que sobrevive a la recarga que hace esa verificación dentro
+// de la misma pestaña. Con soi-certificado-autofill.user.js instalado
+// (Tampermonkey), el formulario de "Certificado de aportes" queda lleno:
+// solo falta el botón para descargar el PDF.
+const SOI_URL = 'https://servicio.nuevosoi.com.co/soi/consultarplanillas.do';
+
+function abrirSOI(datos: { cedula: string; eps: string; mes: number; anio: number }) {
+  const payload = JSON.stringify({ app: 'seguimiento-informes', portal: 'soi', cedula: datos.cedula, eps: datos.eps, mes: String(datos.mes), anio: String(datos.anio) });
+  const ventana = window.open('', '_blank');
+  if (!ventana) {
+    window.open(SOI_URL, '_blank', 'noreferrer');
+    return;
+  }
+  ventana.name = payload;
+  ventana.location.href = SOI_URL;
+}
+
 function abrirAsopagos(datos: { cedula: string; mes: number; anio: number }) {
   const payload = JSON.stringify({ cedula: datos.cedula, mes: String(datos.mes).padStart(2, '0'), anio: String(datos.anio) });
   const ventana = window.open('', '_blank');
@@ -153,6 +173,16 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
             Subir certificado de ACH SOI a Drive
           </button>
         )}
+        {mostrarBotonSOI && (
+          <button
+            type="button"
+            onClick={() => abrirSOI({ cedula, eps, mes: periodoMes, anio: periodoAnio })}
+            title="Abre ACH SOI en otra pestaña. Con el userscript instalado (ver tools/userscripts), llega con la cédula, la EPS y el período ya puestos: solo falta descargar el PDF."
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"
+          >
+            <ExternalLink className="h-3.5 w-3.5" /> Abrir ACH SOI (a mano)
+          </button>
+        )}
         {manualesAMostrar.map((m) => {
           const tieneAutofill = m.key === 'aportesenlinea' || m.key === 'asopagos';
           const title = `No se puede automatizar: ${m.motivo}.${tieneAutofill ? ' Con el userscript instalado (ver tools/userscripts), llega con los datos ya puestos.' : ''}`;
@@ -192,7 +222,7 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             ACH SOI: {error.mensaje}
-            {error.enlaceManual && (
+            {error.enlaceManual && error.enlaceManual !== SOI_URL && (
               <a href={error.enlaceManual} target="_blank" rel="noreferrer" className="ml-1 inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline">
                 Hacerlo a mano <ExternalLink className="h-3 w-3" />
               </a>
