@@ -9,6 +9,7 @@ import {
   type ArchivoDrive,
 } from './contratacion-documentos.js';
 import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, cedulaDePlanilla, clasificarDocumento, contieneCedula, revisarPlanilla } from './contratacion-documentos-tipos.js';
+import { resumenIbc, revisarIbc } from './contratacion-ibc.js';
 import { CertificadoError, descargarCertificadoSOI } from './contratacion-certificados.js';
 import { codigoEpsDePlanilla, epsDePlanilla } from './contratacion-eps.js';
 
@@ -967,7 +968,9 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
     FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY nombre
   `) as any[];
   const [cuenta] = (await sql`
-    SELECT TO_CHAR(cc.periodo, 'YYYY-MM-DD') AS periodo, c.eps FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id
+    SELECT TO_CHAR(cc.periodo, 'YYYY-MM-DD') AS periodo, c.eps, c.honorarios_mensuales AS honorarios,
+      TO_CHAR(c.fecha_inicio, 'YYYY-MM-DD') AS "fechaInicio", TO_CHAR(c.fecha_fin, 'YYYY-MM-DD') AS "fechaFin"
+    FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id
     WHERE cc.cuenta_id = ${cuentaId}
   `) as any[];
   // Lo ya leído se vuelve a clasificar con las reglas vigentes (el texto del
@@ -986,6 +989,10 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
     // operador, si está pagada, período y EPS (ver revisarPlanilla).
     const revision = TIPOS_DE_APORTES.includes(tipo) && row.texto
       ? revisarPlanilla(row.texto, { periodo: cuenta?.periodo ?? null, epsPersona: cuenta?.eps || null })
+      : null;
+    // Y el IBC pagado frente al que exige el contrato (ver contratacion-ibc.ts).
+    const ibc = revision && cuenta
+      ? revisarIbc(row.texto, { honorarios: cuenta.honorarios, periodoCuenta: cuenta.periodo, fechaInicio: cuenta.fechaInicio, fechaFin: cuenta.fechaFin })
       : null;
     return {
       fileId: row.fileId,
@@ -1007,11 +1014,12 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
       epsSoiPlanilla: revision?.epsSoi ?? null,
       epsCodigoPlanilla: revision?.epsCodigo ?? null,
       clasePlanilla: revision?.clase ?? null,
-      alertas: revision?.alertas ?? [],
+      alertas: [...(revision?.alertas ?? []), ...(ibc?.estado === 'corregir' ? [ibc.motivo] : [])],
+      ibc,
       sePuedeVer: sePuedeVer(row.mimeType),
     };
   });
-  return { vinculo: vinculo ?? null, documentos, planilla: resumenPlanilla(documentos), pendientes: documentos.filter((doc) => !doc.leido).length };
+  return { vinculo: vinculo ?? null, documentos, planilla: resumenPlanilla(documentos), ibc: resumenIbc(documentos), pendientes: documentos.filter((doc) => !doc.leido).length };
 };
 
 const TIPOS_DE_APORTES: (string | null)[] = ['Planilla de seguridad social', 'Certificado de aportes'];
