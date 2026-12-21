@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, ChevronDown, CircleDollarSign, House, LogOut, Users, type LucideIcon } from 'lucide-react';
+import { ShieldCheck, Bell, ChevronDown, CircleDollarSign, House, LogOut, Users, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../../auth/AuthContext';
 
 // Marco visual de Contratación: menú lateral, avisos y menú del usuario.
@@ -95,11 +95,12 @@ function fmtMomento(at: Date): string {
   return `${get('day')} ${get('month').replace('.', '')}. ${get('year')} • ${at.toTimeString().slice(0, 5)}`;
 }
 
-export type Seccion = 'personal' | 'cuentas';
+export type Seccion = 'personal' | 'cuentas' | 'arl';
 
 const SECCIONES: { key: Seccion; label: string; icon: LucideIcon }[] = [
   { key: 'personal', label: 'Personal', icon: Users },
   { key: 'cuentas', label: 'Cuentas de cobro', icon: CircleDollarSign },
+  { key: 'arl', label: 'ARL', icon: ShieldCheck },
 ];
 
 interface SidebarProps {
@@ -110,6 +111,7 @@ interface SidebarProps {
 }
 
 export const ContratacionSidebar: React.FC<SidebarProps> = ({ estado, seccion, onSeccion, onGoHome }) => {
+  const { canView } = useAuth();
   const [online, setOnline] = useState(() => navigator.onLine);
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
@@ -133,7 +135,7 @@ export const ContratacionSidebar: React.FC<SidebarProps> = ({ estado, seccion, o
         <span className="hidden text-[15px] font-bold leading-tight lg:block">Seguimiento<br />de Informes</span>
       </button>
       <nav aria-label="Secciones" className="relative flex flex-1 gap-1 overflow-x-auto p-2 lg:flex-col lg:gap-2 lg:overflow-visible lg:px-2.5">
-        {SECCIONES.map(({ key, label, icon: Icon }) => (
+        {SECCIONES.filter(({ key }) => key !== 'arl' || canView('arl')).map(({ key, label, icon: Icon }) => (
           <button
             key={key}
             type="button"

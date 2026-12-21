@@ -20,6 +20,10 @@ const MODULE_DEFAULT_LEVEL: Record<string, 'none' | 'view' | 'edit'> = {
   performance: 'none',
   contratacion: 'none',
   geocampo: 'none',
+  // Sección ARL de Contratación: arl (ver = pendientes, editar = llenar
+  // datos) y arl_afiliacion (editar = descargar plantilla y confirmar).
+  arl: 'none',
+  arl_afiliacion: 'none',
 };
 
 export async function isAdminRequest(request: { headers: { cookie?: string } }, sql: SqlClient): Promise<boolean> {

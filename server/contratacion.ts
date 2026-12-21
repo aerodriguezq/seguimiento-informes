@@ -11,6 +11,10 @@ import {
 import { SIN_IDENTIFICAR, TIPOS_DOCUMENTO, cedulaDePlanilla, clasificarDocumento, contieneCedula, revisarPlanilla } from './contratacion-documentos-tipos.js';
 import { CertificadoError, descargarCertificadoSOI } from './contratacion-certificados.js';
 import { codigoEpsDePlanilla, epsDePlanilla } from './contratacion-eps.js';
+import {
+  AFPS_ARL, DATOS_ARL_VACIOS, EMPRESA_ARL_VACIA, NIT_CON_SUBEMPRESA, PREFIJO_NOVEDAD_ARL, SEXOS_ARL, SUBSANACION_NOVEDAD_ARL, TIPOS_DOCUMENTO_ARL,
+  TIPOS_DOCUMENTO_CONTRATANTE, claveCargo, type DatosArl, type EmpresaArl,
+} from './contratacion-arl.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
 // api/ (tope de 12 funciones de Vercel Hobby) y se despacha desde
@@ -23,7 +27,10 @@ const KINDS = [
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
   'contratistaHistorial', 'contratistaObservacion', 'contratacionCertificado',
+  'contratacionArl', 'contratacionArlCampo', 'contratacionNovedadArl', 'arlEmpresa', 'arlAfiliacion',
 ] as const;
+// La sección ARL tiene sus propios permisos (módulos arl y arl_afiliacion).
+const KINDS_ARL = ['contratacionArl', 'contratacionArlCampo', 'contratacionNovedadArl', 'arlEmpresa', 'arlAfiliacion'] as const;
 type ContratacionKind = (typeof KINDS)[number];
 
 export function isContratacionKind(kind: unknown): kind is ContratacionKind {
@@ -103,8 +110,76 @@ function parseContratista(data: any) {
     fechaLiquidacion: parseDate(data?.fechaLiquidacion, 'Liquidación anticipada'),
     motivoLiquidacion: text(data?.motivoLiquidacion),
     observaciones: text(data?.observaciones),
+    datosArl: parseDatosArl(data),
   };
 }
+
+// Datos de la plantilla ARL. Vienen sueltos en data (desde la ficha o la
+// sección ARL) o agrupados en data.datosArl (lo ya guardado).
+function parseDatosArl(data: any): DatosArl {
+  const valor = (key: keyof DatosArl) => (data && key in data ? data[key] : data?.datosArl?.[key]);
+  const opcion = (key: keyof DatosArl, opciones: readonly { value: string }[], label: string) => {
+    const raw = text(valor(key));
+    if (raw && !opciones.some((o) => o.value === raw)) throw new HttpError(400, `${label}: "${raw}" no es una opción válida.`);
+    return raw;
+  };
+  const correo = text(valor('correo'));
+  if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(correo)) throw new HttpError(400, `El correo "${correo}" no es válido.`);
+  return {
+    ...DATOS_ARL_VACIOS,
+    tipoDocumento: opcion('tipoDocumento', TIPOS_DOCUMENTO_ARL, 'Tipo de documento'),
+    fechaNacimiento: parseDate(valor('fechaNacimiento'), 'Fecha de nacimiento'),
+    sexo: opcion('sexo', SEXOS_ARL, 'Sexo'),
+    correo,
+    direccion: text(valor('direccion')),
+    municipioResidencia: text(valor('municipioResidencia')),
+    afp: opcion('afp', AFPS_ARL, 'AFP'),
+  };
+}
+
+function parseEmpresaArl(data: any): Omit<EmpresaArl, 'id'> {
+  const nombre = text(data?.nombre);
+  if (!nombre) throw new HttpError(400, 'El nombre de la empresa es obligatorio.');
+  const codigo = (value: unknown, opciones: number[], label: string) => {
+    if (value === null || value === undefined || value === '') return null;
+    const n = Number(value);
+    if (!opciones.includes(n)) throw new HttpError(400, `${label}: "${value}" no es un código válido.`);
+    return n;
+  };
+  const digitos = (value: unknown, largo: number, label: string) => {
+    const raw = text(value).replace(/[.\s-]/g, '');
+    if (raw && !new RegExp(`^\\d{${largo}}$`).test(raw)) throw new HttpError(400, `${label} debe tener ${largo} dígitos.`);
+    return raw;
+  };
+  const tipoDocumento = text(data?.tipoDocumento) || 'NI';
+  if (!(TIPOS_DOCUMENTO_CONTRATANTE as readonly string[]).includes(tipoDocumento)) throw new HttpError(400, 'Tipo de documento de la empresa no válido.');
+  const nit = digitos(data?.nit, 9, 'El NIT (sin dígito de verificación)');
+  const subEmpresa = text(data?.subEmpresa).replace(/\D/g, '');
+  return {
+    ...EMPRESA_ARL_VACIA,
+    nombre, tipoDocumento, nit,
+    actividadEconomica: digitos(data?.actividadEconomica, 7, 'La actividad económica a ejecutar'),
+    actividadCentroTrabajo: digitos(data?.actividadCentroTrabajo, 7, 'La actividad del centro de trabajo'),
+    tipoContrato: codigo(data?.tipoContrato, [1, 2, 3], 'Tipo de contrato'),
+    naturaleza: codigo(data?.naturaleza, [1, 2], 'Naturaleza del contrato'),
+    subEmpresa: nit === NIT_CON_SUBEMPRESA ? subEmpresa : '',
+    suministraTransporte: data?.suministraTransporte === 'S' ? 'S' : 'N',
+    taxista: data?.taxista === 'SI' ? 'SI' : 'NO',
+    activa: data?.activa !== false,
+  };
+}
+
+// Empresas contratantes, las activas primero.
+const fetchEmpresasArl = async (sql: SqlClient): Promise<EmpresaArl[]> =>
+  ((await sql`SELECT empresa_id AS id, nombre, config, activa FROM arl_empresas ORDER BY activa DESC, nombre`) as any[])
+    .map((r) => ({ ...EMPRESA_ARL_VACIA, ...(r.config ?? {}), id: String(r.id), nombre: r.nombre, activa: r.activa }));
+
+const fetchAfiliaciones = (sql: SqlClient, contratistaId: number) => sql`
+  SELECT afiliacion_id::text AS id, contratista_id::text AS "contratistaId", empresa_id::text AS "empresaId", empresa_nombre AS "empresaNombre", nit,
+    actividad_economica AS "actividadEconomica", estado, descargada_por AS "descargadaPor", descargada_en AS "descargadaEn",
+    confirmada_por AS "confirmadaPor", confirmada_en AS "confirmadaEn"
+  FROM arl_afiliaciones WHERE contratista_id = ${contratistaId} ORDER BY descargada_en DESC
+` as unknown as Promise<any[]>;
 
 // Puntos del checklist de documentos que señala una observación, cada uno
 // con su propia nota (label se guarda tal cual venga, para que el historial
@@ -161,6 +236,7 @@ const fetchContratistas = (sql: SqlClient, projectId: number, id: number | null 
     TO_CHAR(fecha_liquidacion, 'YYYY-MM-DD') AS "fechaLiquidacion",
     motivo_liquidacion AS "motivoLiquidacion",
     observaciones,
+    datos_arl AS "datosArl",
     -- Cada punto marcado, con el nombre de quien lo marcó.
     (SELECT COALESCE(jsonb_object_agg(e.key, e.value || jsonb_build_object('nombre', COALESCE(u.nombre, ''))), '{}'::jsonb)
        FROM jsonb_each(c.checklist) e LEFT JOIN usuarios_autorizados u ON u.email = e.value->>'por') AS checklist
@@ -207,11 +283,13 @@ export async function handleContratacion(
   const ok = (data: unknown, status = 200) => response.status(status).json({ data, meta: {}, errors: [] });
 
   try {
-    const level = await getModuleLevelRequest(request, sql, 'contratacion');
-    if (level === 'none') throw new HttpError(403, 'No tienes acceso a Contratación.');
+    const esArl = (KINDS_ARL as readonly string[]).includes(kind);
+    const level = await getModuleLevelRequest(request, sql, esArl ? 'arl' : 'contratacion');
+    if (level === 'none') throw new HttpError(403, esArl ? 'No tienes acceso a la sección ARL.' : 'No tienes acceso a Contratación.');
     const isWrite = request.method !== 'GET';
-    if (isWrite && level !== 'edit') throw new HttpError(403, 'No tienes permiso de edición en Contratación.');
-    const user = isWrite ? await getSessionUser(request, sql) : null;
+    // En la sección ARL cada operación revisa su propio permiso (más abajo).
+    if (isWrite && level !== 'edit' && !esArl) throw new HttpError(403, 'No tienes permiso de edición en Contratación.');
+    const user = isWrite || esArl ? await getSessionUser(request, sql) : null;
     if (request.method === 'DELETE' && !user?.isAdmin) {
       throw new HttpError(403, 'Solo un administrador puede eliminar.');
     }
@@ -278,11 +356,11 @@ export async function handleContratacion(
           INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, eps,
             fecha_expedicion_cedula, honorarios_mensuales,
             fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio,
-            fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones)
+            fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones, datos_arl)
           SELECT ${projectId}::bigint, COALESCE(MAX(numero), 0) + 1, ${c.nombres}, ${c.apellidos}, ${c.cedula}, ${c.celular}, ${c.celular2},
             ${c.cargo}, ${c.municipio}, ${c.eps}, ${c.fechaExpedicionCedula}::date, ${c.honorarios}::numeric, ${c.fechaSolicitudDocumentos}::date, ${c.documentosCompletos},
             ${c.fechaSolicitudJuridica}::date, ${c.fechaRecepcionContrato}::date, ${c.numeroContrato}, ${c.fechaInicio}::date,
-            ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}
+            ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}, ${JSON.stringify(c.datosArl)}::jsonb
           FROM contratistas WHERE proyecto_id = ${projectId}::bigint
           RETURNING contratista_id AS id
         `) as any[];
@@ -312,7 +390,7 @@ export async function handleContratacion(
             fecha_solicitud_juridica = ${c.fechaSolicitudJuridica}::date, fecha_recepcion_contrato = ${c.fechaRecepcionContrato}::date,
             numero_contrato = ${c.numeroContrato}, fecha_inicio = ${c.fechaInicio}::date,
             fecha_fin = ${c.fechaFin}::date, fecha_liquidacion = ${c.fechaLiquidacion}::date, motivo_liquidacion = ${c.motivoLiquidacion},
-            observaciones = ${c.observaciones}, updated_at = NOW()
+            observaciones = ${c.observaciones}, datos_arl = ${JSON.stringify(c.datosArl)}::jsonb, updated_at = NOW()
           WHERE contratista_id = ${id}
         `;
         // Si cambiaron las fechas del contrato (prórroga, terminación
@@ -602,6 +680,211 @@ export async function handleContratacion(
       throw new HttpError(405, 'Operación no soportada.');
     }
 
+    // ---------------------------------------------------------------- ARL
+    // Permisos: arl (ver = ver pendientes; editar = llenar datos que faltan) y
+    // arl_afiliacion (editar = descargar la plantilla y confirmar
+    // afiliaciones). Las empresas contratantes solo las edita un administrador.
+    const nivelArl = async (modulo: 'arl' | 'arl_afiliacion') => getModuleLevelRequest(request, sql, modulo);
+    const exigirArl = async (modulo: 'arl' | 'arl_afiliacion', que: string) => {
+      if ((await nivelArl(modulo)) !== 'edit') throw new HttpError(403, `No tienes permiso para ${que}.`);
+    };
+
+    if (kind === 'contratacionArl') {
+      const projectId = parseId(request.method === 'GET' ? request.query.projectId : data.projectId, 'El proyecto');
+      await assertProject(projectId);
+      if (request.method === 'PATCH') {
+        await exigirArl('arl', 'llenar los datos de la ARL');
+        const cargo = claveCargo(text(data.cargo));
+        if (!cargo) throw new HttpError(400, 'El cargo es obligatorio.');
+        const codigo = text(data.codigo).replace(/\D/g, '');
+        if (!codigo) {
+          await sql`DELETE FROM contratacion_ocupaciones WHERE proyecto_id = ${projectId} AND cargo = ${cargo}`;
+        } else {
+          if (!/^\d{3,4}$/.test(codigo)) throw new HttpError(400, 'El código de ocupación tiene 3 o 4 dígitos.');
+          await sql`
+            INSERT INTO contratacion_ocupaciones (proyecto_id, cargo, codigo, actualizado_por)
+            VALUES (${projectId}, ${cargo}, ${codigo}, ${autor})
+            ON CONFLICT (proyecto_id, cargo) DO UPDATE SET codigo = EXCLUDED.codigo, actualizado_por = EXCLUDED.actualizado_por, actualizado_en = NOW()
+          `;
+        }
+      } else if (request.method !== 'GET') {
+        throw new HttpError(405, 'Operación no soportada.');
+      }
+      const ocupaciones = (await sql`SELECT cargo, codigo FROM contratacion_ocupaciones WHERE proyecto_id = ${projectId} ORDER BY cargo`) as any[];
+      // Afiliaciones descargadas que esperan la confirmación de Positiva.
+      const porConfirmar = (await sql`
+        SELECT a.afiliacion_id::text AS id, a.contratista_id::text AS "contratistaId", a.empresa_nombre AS "empresaNombre", a.descargada_en AS "descargadaEn"
+        FROM arl_afiliaciones a JOIN contratistas c ON c.contratista_id = a.contratista_id
+        WHERE c.proyecto_id = ${projectId} AND a.estado = 'Descargada'
+        ORDER BY a.descargada_en DESC
+      `) as any[];
+      return ok({ empresas: await fetchEmpresasArl(sql), ocupaciones, porConfirmar });
+    }
+
+    if (kind === 'arlEmpresa') {
+      if (request.method === 'GET') return ok(await fetchEmpresasArl(sql));
+      if (!user?.isAdmin) throw new HttpError(403, 'Solo un administrador puede editar las empresas contratantes.');
+      if (request.method === 'POST' || request.method === 'PATCH') {
+        const empresa = parseEmpresaArl(data);
+        const { nombre, activa, ...config } = empresa;
+        if (request.method === 'POST') {
+          await sql`INSERT INTO arl_empresas (nombre, config, activa, actualizado_por) VALUES (${nombre}, ${JSON.stringify(config)}::jsonb, ${activa}, ${autor})`;
+        } else {
+          const id = parseId(body.id, 'La empresa');
+          const cambiadas = (await sql`
+            UPDATE arl_empresas SET nombre = ${nombre}, config = ${JSON.stringify(config)}::jsonb, activa = ${activa}, actualizado_por = ${autor}, actualizado_en = NOW()
+            WHERE empresa_id = ${id} RETURNING empresa_id
+          `) as any[];
+          if (!cambiadas.length) throw new HttpError(404, 'Esa empresa ya no existe.');
+        }
+        return ok(await fetchEmpresasArl(sql), request.method === 'POST' ? 201 : 200);
+      }
+      throw new HttpError(405, 'Operación no soportada.');
+    }
+
+    // Un dato de la persona que falta para la plantilla, desde la sección ARL
+    // (con el permiso arl, sin necesitar el de edición de Contratación).
+    if (kind === 'contratacionArlCampo' && request.method === 'PATCH') {
+      await exigirArl('arl', 'llenar los datos de la ARL');
+      const id = parseId(body.id, 'El contratista');
+      const projectId = await projectOfContratista(sql, id);
+      await assertProject(projectId);
+      const PERMITIDOS = ['cedula', 'nombres', 'apellidos', 'celular', 'eps', 'municipio', 'fechaInicio', 'fechaFin', 'honorarios',
+        'tipoDocumento', 'fechaNacimiento', 'sexo', 'correo', 'direccion', 'municipioResidencia', 'afp', 'actividadEconomica'];
+      const cambios = Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => PERMITIDOS.includes(key)));
+      if (!Object.keys(cambios).length) throw new HttpError(400, 'No hay datos para guardar.');
+      if ('actividadEconomica' in cambios) {
+        const actividad = text(cambios.actividadEconomica);
+        if (actividad && !/^\d{7}$/.test(actividad)) throw new HttpError(400, 'La actividad económica tiene 7 dígitos.');
+      }
+      const [current] = await fetchContratistas(sql, projectId, id);
+      const c = parseContratista({ ...current, ...cambios, observaciones: current.observaciones });
+      validarFechasContrato(c);
+      await sql`
+        UPDATE contratistas SET nombres = ${c.nombres}, apellidos = ${c.apellidos}, cedula = ${c.cedula}, celular = ${c.celular},
+          eps = ${c.eps}, municipio = ${c.municipio}, honorarios_mensuales = ${c.honorarios}::numeric,
+          fecha_inicio = ${c.fechaInicio}::date, fecha_fin = ${c.fechaFin}::date,
+          datos_arl = ${JSON.stringify(c.datosArl)}::jsonb, updated_at = NOW()
+        WHERE contratista_id = ${id}
+      `;
+      await registrarContrato(sql, autor, id, 'Cambio desde la sección ARL', cambiosDeContrato(current, c));
+      const [actualizado] = await fetchContratistas(sql, projectId, id);
+      return ok(mapContratista(actualizado));
+    }
+
+    // Novedades de la plantilla ARL: a quien le falta algo se le deja una
+    // observación (o se actualiza la que ya tenía pendiente); a quien ya no le
+    // falta nada se le da por subsanada. Va con la descarga.
+    if (kind === 'contratacionNovedadArl' && request.method === 'POST') {
+      await exigirArl('arl_afiliacion', 'descargar la plantilla de la ARL');
+      const projectId = parseId(data.projectId, 'El proyecto');
+      await assertProject(projectId);
+      const novedades = (Array.isArray(data.novedades) ? data.novedades : [])
+        .map((n: any) => ({ id: Number(n?.contratistaId), texto: text(n?.texto) }))
+        .filter((n: { id: number; texto: string }) => Number.isInteger(n.id) && n.id > 0 && n.texto.startsWith(PREFIJO_NOVEDAD_ARL));
+      const completos = (Array.isArray(data.completos) ? data.completos : []).map(Number).filter((id: number) => Number.isInteger(id) && id > 0);
+      const ids = [...new Set([...novedades.map((n: { id: number }) => n.id), ...completos])];
+      const propios = ids.length
+        ? ((await sql`SELECT contratista_id AS id FROM contratistas WHERE proyecto_id = ${projectId} AND contratista_id = ANY(${ids}::bigint[])`) as any[]).map((r) => Number(r.id))
+        : [];
+      if (propios.length !== ids.length) throw new HttpError(400, 'Alguna persona no es de este proyecto.');
+      const prefijo = `${PREFIJO_NOVEDAD_ARL}%`;
+      let creadas = 0;
+      let actualizadas = 0;
+      let subsanadas = 0;
+      for (const n of novedades) {
+        const [pendiente] = (await sql`
+          SELECT observacion_id AS id, texto FROM contratista_observaciones
+          WHERE contratista_id = ${n.id} AND subsanada_en IS NULL AND texto LIKE ${prefijo}
+          ORDER BY creada_en DESC LIMIT 1
+        `) as any[];
+        if (!pendiente) {
+          await sql`INSERT INTO contratista_observaciones (contratista_id, texto, autor_email) VALUES (${n.id}, ${n.texto}, ${autor})`;
+          creadas += 1;
+        } else if (pendiente.texto !== n.texto) {
+          await sql`UPDATE contratista_observaciones SET texto = ${n.texto} WHERE observacion_id = ${pendiente.id}`;
+          actualizadas += 1;
+        } else continue;
+        await sincronizarObservacionesContrato(sql, n.id);
+      }
+      for (const id of completos) {
+        const cerradas = (await sql`
+          UPDATE contratista_observaciones
+          SET subsanacion_texto = ${SUBSANACION_NOVEDAD_ARL}, subsanacion_autor_email = ${autor}, subsanada_en = NOW()
+          WHERE contratista_id = ${id} AND subsanada_en IS NULL AND texto LIKE ${prefijo}
+          RETURNING observacion_id
+        `) as any[];
+        if (cerradas.length) {
+          subsanadas += cerradas.length;
+          await sincronizarObservacionesContrato(sql, id);
+        }
+      }
+      return ok({ creadas, actualizadas, subsanadas });
+    }
+
+    // Historial de afiliaciones de una persona; al descargar se registran
+    // como "Descargada" y luego se confirman (eso marca la ARL en el
+    // checklist) o se anulan.
+    if (kind === 'arlAfiliacion') {
+      if (request.method === 'GET') {
+        const id = parseId(request.query.contratistaId, 'El contratista');
+        await assertProject(await projectOfContratista(sql, id));
+        return ok(await fetchAfiliaciones(sql, id));
+      }
+      await exigirArl('arl_afiliacion', 'registrar afiliaciones a la ARL');
+      if (request.method === 'POST') {
+        const projectId = parseId(data.projectId, 'El proyecto');
+        await assertProject(projectId);
+        const empresaId = parseId(data.empresaId, 'La empresa');
+        const [empresa] = (await fetchEmpresasArl(sql)).filter((e) => e.id === String(empresaId));
+        if (!empresa || !empresa.activa) throw new HttpError(400, 'Esa empresa no está activa.');
+        const personas = (Array.isArray(data.personas) ? data.personas : [])
+          .map((p: any) => ({ id: Number(p?.contratistaId), actividad: text(p?.actividadEconomica) }))
+          .filter((p: { id: number }) => Number.isInteger(p.id) && p.id > 0);
+        const ids = personas.map((p: { id: number }) => p.id);
+        const propios = ids.length
+          ? ((await sql`SELECT contratista_id AS id FROM contratistas WHERE proyecto_id = ${projectId} AND contratista_id = ANY(${ids}::bigint[])`) as any[])
+          : [];
+        if (propios.length !== ids.length) throw new HttpError(400, 'Alguna persona no es de este proyecto.');
+        for (const p of personas) {
+          // Una descarga repetida con la misma empresa no duplica la afiliación abierta.
+          const abiertas = (await sql`
+            UPDATE arl_afiliaciones SET descargada_en = NOW(), descargada_por = ${autor}, actividad_economica = ${p.actividad}
+            WHERE contratista_id = ${p.id} AND empresa_id = ${empresaId} AND estado = 'Descargada' RETURNING afiliacion_id
+          `) as any[];
+          if (!abiertas.length) {
+            await sql`
+              INSERT INTO arl_afiliaciones (contratista_id, empresa_id, empresa_nombre, nit, actividad_economica, descargada_por)
+              VALUES (${p.id}, ${empresaId}, ${empresa.nombre}, ${empresa.nit}, ${p.actividad}, ${autor})
+            `;
+          }
+        }
+        return ok({ registradas: personas.length }, 201);
+      }
+      if (request.method === 'PATCH') {
+        const id = parseId(data.afiliacionId, 'La afiliación');
+        const estado = text(data.estado);
+        if (estado !== 'Confirmada' && estado !== 'Anulada') throw new HttpError(400, 'Estado de afiliación no válido.');
+        const [row] = (await sql`SELECT contratista_id AS "contratistaId", estado FROM arl_afiliaciones WHERE afiliacion_id = ${id}`) as any[];
+        if (!row) throw new HttpError(404, 'Esa afiliación ya no existe.');
+        const contratistaId = Number(row.contratistaId);
+        await assertProject(await projectOfContratista(sql, contratistaId));
+        if (row.estado !== 'Descargada') throw new HttpError(409, `Esa afiliación ya está ${String(row.estado).toLowerCase()}.`);
+        if (estado === 'Confirmada') {
+          await sql`UPDATE arl_afiliaciones SET estado = 'Confirmada', confirmada_por = ${autor}, confirmada_en = NOW() WHERE afiliacion_id = ${id}`;
+          await sql`
+            UPDATE contratistas SET updated_at = NOW(), checklist = checklist || jsonb_build_object('arl',
+              jsonb_build_object('por', ${autor}::text, 'en', TO_CHAR(NOW() AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD')))
+            WHERE contratista_id = ${contratistaId}
+          `;
+        } else {
+          await sql`UPDATE arl_afiliaciones SET estado = 'Anulada' WHERE afiliacion_id = ${id}`;
+        }
+        return ok(await fetchAfiliaciones(sql, contratistaId));
+      }
+      throw new HttpError(405, 'Operación no soportada.');
+    }
+
     // Certificado de aportes de un contratista para un mes puntual, traído
     // en vivo desde el portal del operador de PILA y subido directo a la
     // carpeta de Drive ya vinculada a esa cuenta de cobro (no se descarga al
@@ -757,8 +1040,11 @@ export async function handleContratacion(
     const { code, constraint } = (error ?? {}) as { code?: string; constraint?: string };
     if (code === '42P01') {
       const mensaje = String((error as Error).message);
-      const migracion = mensaje.includes('contratista_observaciones') ? '068' : mensaje.includes('contratista_historial') ? '066' : mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
+      const migracion = /contratacion_ocupaciones|arl_empresas|arl_afiliaciones/.test(mensaje) ? '071' : mensaje.includes('contratista_observaciones') ? '068' : mensaje.includes('contratista_historial') ? '066' : mensaje.includes('cuenta_cobro_devoluciones') ? '064' : /cuenta_cobro_(observaciones|historial)/.test(mensaje) ? '063' : mensaje.includes('cuenta_cobro_d') ? '062' : mensaje.includes('contratacion_hojas') ? '061' : '060';
       return fail(503, `Falta ejecutar la migración ${migracion} (Contratación) en la base de datos.`);
+    }
+    if ((code === '42703' && /datos_arl/.test(String((error as Error).message))) || (code === '42P01' && /contratacion_ocupaciones|arl_empresas|arl_afiliaciones/.test(String((error as Error).message)))) {
+      return fail(503, 'Falta ejecutar la migración 071 (Contratación, ARL) en la base de datos.');
     }
     if (code === '42703' && /\beps\b|fecha_expedicion_cedula/.test(String((error as Error).message))) {
       return fail(503, 'Falta ejecutar la migración 069 (Contratación) en la base de datos.');
@@ -778,7 +1064,8 @@ export async function handleContratacion(
 
 // Neon entrega BIGINT y NUMERIC como texto.
 function mapContratista(row: any) {
-  return { ...row, id: String(row.id), projectId: String(row.projectId), honorarios: row.honorarios === null ? null : Number(row.honorarios) };
+  const { datosArl, ...rest } = row;
+  return { ...rest, ...DATOS_ARL_VACIOS, ...(datosArl ?? {}), id: String(row.id), projectId: String(row.projectId), honorarios: row.honorarios === null ? null : Number(row.honorarios) };
 }
 
 function mapCuenta(row: any) {

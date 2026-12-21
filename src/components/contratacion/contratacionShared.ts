@@ -6,6 +6,7 @@ export {
 } from '../../../server/contratacion-plantilla';
 export type { CalculoCuentas, CampoCuenta, ChecklistKey, DocumentoContratacionKey } from '../../../server/contratacion-plantilla';
 import type { ChecklistKey } from '../../../server/contratacion-plantilla';
+import type { DatosArl } from '../../../server/contratacion-arl';
 
 // Un punto marcado del checklist: quién (correo y nombre) y cuándo.
 export interface PuntoChecklist { por: string | null; nombre: string; en: string }
@@ -37,7 +38,8 @@ export interface Devolucion {
   registradaEn: string | null;
 }
 
-export interface Contratista {
+// Los datos de la plantilla ARL (DatosArl) vienen sueltos, como el resto de la ficha.
+export interface Contratista extends DatosArl {
   id: string;
   projectId: string;
   numero: number;
