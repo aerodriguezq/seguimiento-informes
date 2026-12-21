@@ -7,6 +7,7 @@ import {
 import { CAMPOS_ARL, CampoArl, CatalogosArl, FilaArl, buscarMunicipio, cargarPlantilla, filaArl, generarPlantillaArl } from './plantillaArl';
 import { Contratista, contratacionRequest, fmtDate, fmtMoney, fullName, normalizeText, todayIso } from './contratacionShared';
 import { INPUT } from './contratacionFields';
+import { RegistroRues, ResultadoRues, actividadesPorCiiu, buscarEnRues, nitSinDv } from './rues';
 
 interface ArlPanelProps {
   contratistas: Contratista[];
@@ -629,6 +630,28 @@ const EmpresaForm: React.FC<{ empresa: EmpresaArl; catalogos: CatalogosArl; onCa
   const [form, setForm] = useState(empresa);
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof EmpresaArl>(key: K, value: EmpresaArl[K]) => setForm((prev) => ({ ...prev, [key]: value }));
+  const [buscando, setBuscando] = useState(false);
+  const [rues, setRues] = useState<ResultadoRues | null>(null);
+  const [rueselegido, setRuesElegido] = useState(0);
+  const consultarRues = async () => {
+    setBuscando(true);
+    setRues(null);
+    try {
+      const resultado = await buscarEnRues(form.nit);
+      setRues(resultado);
+      setRuesElegido(0);
+    } catch (err) {
+      onError(errorDe(err, 'No fue posible consultar el RUES.'));
+    } finally {
+      setBuscando(false);
+    }
+  };
+  // Solo copia lo que la persona confirma; el nombre en la app y los códigos
+  // de actividad se dejan como sugerencia porque Positiva no los saca del RUES.
+  const usarRues = (r: RegistroRues, actividad: string) => {
+    setForm((prev) => ({ ...prev, nit: nitSinDv(r.nit), tipoDocumento: 'NI', nombre: prev.nombre.trim() ? prev.nombre : r.razonSocial, ...(actividad ? { actividadEconomica: actividad, actividadCentroTrabajo: prev.actividadCentroTrabajo || actividad } : {}) }));
+    setRues(null);
+  };
   const guardar = async (event: React.FormEvent) => {
     event.preventDefault();
     setSaving(true);
@@ -654,7 +677,12 @@ const EmpresaForm: React.FC<{ empresa: EmpresaArl; catalogos: CatalogosArl; onCa
             {TIPOS_DOCUMENTO_CONTRATANTE.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
         ))}
-        {campo('NIT (9 dígitos, sin DV)', <input value={form.nit} inputMode="numeric" maxLength={9} onChange={(e) => set('nit', e.target.value.replace(/\D/g, ''))} className={INPUT} />)}
+        {campo('NIT (9 dígitos, sin DV)', (
+          <div className="flex gap-1">
+            <input value={form.nit} inputMode="numeric" maxLength={12} onChange={(e) => set('nit', nitSinDv(e.target.value))} className={INPUT} />
+            <button type="button" onClick={consultarRues} disabled={buscando} className={BOTON_SUAVE} title="Buscar el NIT en los datos abiertos del RUES (Confecámaras)">{buscando ? 'Buscando…' : 'Buscar en RUES'}</button>
+          </div>
+        ))}
         {form.nit === NIT_CON_SUBEMPRESA && campo('Sub empresa (código)', <input value={form.subEmpresa} inputMode="numeric" onChange={(e) => set('subEmpresa', e.target.value.replace(/\D/g, ''))} className={INPUT} />)}
         {campo('Actividad a ejecutar por defecto (7 dígitos)', <input value={form.actividadEconomica} inputMode="numeric" maxLength={7} onChange={(e) => set('actividadEconomica', e.target.value.replace(/\D/g, ''))} className={INPUT} />, actividad(form.actividadEconomica))}
         {campo('Actividad del centro de trabajo (7 dígitos)', <input value={form.actividadCentroTrabajo} inputMode="numeric" maxLength={7} onChange={(e) => set('actividadCentroTrabajo', e.target.value.replace(/\D/g, ''))} className={INPUT} />, actividad(form.actividadCentroTrabajo))}
@@ -684,11 +712,65 @@ const EmpresaForm: React.FC<{ empresa: EmpresaArl; catalogos: CatalogosArl; onCa
           </select>
         ))}
       </fieldset>
+      {rues && <RuesResultado resultado={rues} elegido={rueselegido} onElegir={setRuesElegido} catalogos={catalogos} onUsar={usarRues} onCerrar={() => setRues(null)} />}
       <p className="text-[11px] text-slate-500">La fecha de inicio de cobertura es la de inicio del contrato o, si ya empezó, la de la descarga.</p>
       <div className="flex gap-2">
         <button type="submit" disabled={saving} className={BOTON}>{saving ? 'Guardando…' : 'Guardar empresa'}</button>
         <button type="button" onClick={onCancel} className={BOTON_SUAVE}>Cancelar</button>
       </div>
     </form>
+  );
+};
+
+const RuesResultado: React.FC<{
+  resultado: ResultadoRues;
+  elegido: number;
+  onElegir: (i: number) => void;
+  catalogos: CatalogosArl;
+  onUsar: (r: RegistroRues, actividad: string) => void;
+  onCerrar: () => void;
+}> = ({ resultado, elegido, onElegir, catalogos, onUsar, onCerrar }) => {
+  const [actividad, setActividad] = useState('');
+  const r = resultado.registros[elegido];
+  const sugeridas = r ? [...actividadesPorCiiu(r.ciiuPrincipal, catalogos.actividades), ...actividadesPorCiiu(r.ciiuSecundario, catalogos.actividades)] : [];
+  const fuente = `Datos abiertos del RUES (Confecámaras en datos.gov.co)${resultado.actualizado ? `, actualizados el ${fmtDate(resultado.actualizado)}` : ''}.`;
+  if (!r) {
+    return (
+      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+        No hay registros con ese NIT. {fuente} Revisa el número o confirma los datos con el certificado de existencia.
+        <button type="button" onClick={onCerrar} className="ml-2 underline">Cerrar</button>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-2 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-slate-700">
+      {resultado.registros.length > 1 && (
+        <label className="block space-y-1"><span className="font-semibold">Hay {resultado.registros.length} registros con ese NIT</span>
+          <select value={elegido} onChange={(e) => { onElegir(Number(e.target.value)); setActividad(''); }} className={INPUT}>
+            {resultado.registros.map((x, i) => <option key={i} value={i}>{x.razonSocial} · {x.estadoMatricula} · {x.camara}</option>)}
+          </select>
+        </label>
+      )}
+      <p className="text-sm font-semibold text-slate-800">{r.razonSocial}</p>
+      <p>NIT {r.nit}-{r.digitoVerificacion} · {r.organizacionJuridica || r.categoria} · Cámara de {r.camara}, matrícula {r.matricula}</p>
+      <p>
+        Matrícula <span className={r.estadoMatricula === 'ACTIVA' ? 'font-semibold text-emerald-700' : 'font-semibold text-red-700'}>{r.estadoMatricula || 'sin estado'}</span>
+        {r.ultimoAnoRenovado && <> · renovada hasta {r.ultimoAnoRenovado}</>} · CIIU {r.ciiuPrincipal}{r.ciiuSecundario ? ` y ${r.ciiuSecundario}` : ''}
+      </p>
+      {r.estadoMatricula !== 'ACTIVA' && <p className="font-semibold text-red-700">La matrícula no está activa: confirma con la empresa antes de afiliar a su nombre.</p>}
+      {sugeridas.length > 0 && (
+        <label className="block space-y-1"><span className="font-semibold">Actividad de Positiva que corresponde al CIIU (opcional)</span>
+          <select value={actividad} onChange={(e) => setActividad(e.target.value)} className={INPUT}>
+            <option value="">No cambiar las actividades</option>
+            {sugeridas.map(([codigo, a]) => <option key={codigo} value={codigo}>{codigo} · riesgo {a.riesgo} · {a.nombre.slice(0, 80)}</option>)}
+          </select>
+        </label>
+      )}
+      <p className="text-[11px] text-slate-500">{fuente} Verifica antes de guardar: estos datos pueden tener días de atraso.</p>
+      <div className="flex gap-2">
+        <button type="button" onClick={() => onUsar(r, actividad)} className={BOTON}>Usar estos datos</button>
+        <button type="button" onClick={onCerrar} className={BOTON_SUAVE}>Descartar</button>
+      </div>
+    </div>
   );
 };
