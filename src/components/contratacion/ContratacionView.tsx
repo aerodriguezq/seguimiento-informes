@@ -57,6 +57,7 @@ const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Cont
 export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado, onLoaded, topBar, seccion, onSeccion }) => {
   const { canEdit, canView, user } = useAuth();
   const editable = canEdit('contratacion');
+  const editaArl = canEdit('arl');
   const canDelete = editable && user.isAdmin;
   const enCuentas = seccion === 'cuentas';
   const enArl = seccion === 'arl';
@@ -116,8 +117,15 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   }, [load]);
 
   // Cambiar de sección cierra la ficha y suelta el filtro de la otra.
+  // Desde ARL se puede pasar a la ficha de una persona en Personal.
+  const fichaAlCambiar = useRef<{ id: string; tab: FichaTab } | null>(null);
+  const abrirEnPersonal = (id: string, tab: FichaTab) => {
+    fichaAlCambiar.current = { id, tab };
+    onSeccion('personal');
+  };
   useEffect(() => {
-    setDrawer(null);
+    setDrawer(fichaAlCambiar.current);
+    fichaAlCambiar.current = null;
     setIsGenerateOpen(false);
     setNotice('');
     setPendiente((prev) => (PENDIENTES.find((p) => p.key === prev)?.seccion === seccion ? prev : ''));
@@ -370,6 +378,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           puedeDescargar={canEdit('arl_afiliacion')}
           esAdmin={user.isAdmin}
           onChanged={load}
+          onAbrirEnPersonal={abrirEnPersonal}
         />
       )) : <>
       {contratistas !== null && (
@@ -472,7 +481,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                       <td className={`${TD} whitespace-nowrap`}>
                         <div className="flex items-center gap-1.5">
                           <button type="button" onClick={() => openRow(c)} aria-label={`${editable ? 'Editar' : 'Ver'} a ${fullName(c)}`} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-100 bg-[#f6f9ff] px-2.5 py-1 text-[11px]! font-semibold! text-[#12295a] hover:border-blue-400 hover:text-blue-700">
-                            {editable ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />} {editable ? 'Editar' : 'Ver'}
+                            {editable || (editaArl && !enCuentas) ? <Pencil className="h-3 w-3" /> : <Eye className="h-3 w-3" />} {editable || (editaArl && !enCuentas) ? 'Editar' : 'Ver'}
                           </button>
                           {canDelete && (!enCuentas || cuenta) && (
                             <button type="button" onClick={() => void (enCuentas && cuenta ? handleDeleteCuenta(c, cuenta) : handleDelete(c))} disabled={savingId !== null} title="Eliminar"
@@ -552,6 +561,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           contratista={drawerContratista}
           projectId={projectId}
           canEdit={editable}
+          canEditArl={editaArl}
           canDelete={canDelete}
           cargos={cargos}
           municipios={municipios}

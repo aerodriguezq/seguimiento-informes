@@ -63,3 +63,9 @@ Cada trámite abierto muestra los días hábiles que lleva: hasta 1 verde, 2 ama
 | Cuenta devuelta | Fecha de devolución | Se recibe corregida |
 
 Si falta la fecha de inicio dice "Sin fecha", en gris. Cuando Positiva devuelve una afiliación, quien afilia escribe el motivo en la sección ARL y queda como observación por subsanar. Confirmar la afiliación no cierra esa observación: solo la cierra registrar la subsanación.
+
+## RB-011 Datos de la persona para la ARL
+
+Los datos que pide la plantilla de Positiva se llenan en la ficha de Personal y se guardan una sola vez, con la persona. La pestaña "Datos ARL" tiene tipo de documento, fecha de nacimiento, sexo, correo, dirección, municipio de residencia, fondo de pensiones y actividad económica propia; documento, nombres, celular, EPS, municipio, honorarios y fechas del contrato siguen en las otras pestañas. La sección ARL muestra lo que falta y abre esa ficha; ahí solo se define el código de ocupación, que es por cargo.
+
+Quien tiene permiso de editar en ARL y no en Contratación puede llenar "Datos ARL", pero no el resto de la ficha. La actividad económica propia solo se llena si es distinta a la de la empresa contratante.

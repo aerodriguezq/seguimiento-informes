@@ -1,12 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Building2, CheckCircle2, ChevronDown, ChevronRight, Download, FileText, Plus, ShieldCheck, Users, X } from 'lucide-react';
 import {
-  AFPS_ARL, AfiliacionArl, EMPRESA_ARL_VACIA, EmpresaArl, NIT_CON_SUBEMPRESA, SEXOS_ARL, TIPOS_DOCUMENTO_ARL, TIPOS_DOCUMENTO_CONTRATANTE,
+  AfiliacionArl, EMPRESA_ARL_VACIA, EmpresaArl, NIT_CON_SUBEMPRESA, TIPOS_DOCUMENTO_CONTRATANTE,
   claveCargo, esObservacionArl, faltantesEmpresa, textoNovedadArl,
 } from '../../../server/contratacion-arl';
-import { CAMPOS_ARL, CampoArl, CatalogosArl, FilaArl, buscarMunicipio, cargarPlantilla, filaArl, generarPlantillaArl } from './plantillaArl';
+import { CAMPOS_ARL, CatalogosArl, FilaArl, cargarPlantilla, filaArl, generarPlantillaArl } from './plantillaArl';
 import { Contratista, ObservacionPendiente, contratacionRequest, fmtDate, fmtMomento, fmtMoney, fullName, normalizeText, todayIso } from './contratacionShared';
 import { INPUT } from './contratacionFields';
+import type { FichaTab } from './ContratistaDrawer';
+import { pestanaDe } from './DatosArlFicha';
 import type { ObservacionContrato } from './ObservacionesContratista';
 import { SemaforoTramite } from './SemaforoTramite';
 import { observacionesArl, pesoAtraso, tramiteArl, tramiteObservacion } from './semaforo';
@@ -21,6 +23,7 @@ interface ArlPanelProps {
   puedeDescargar: boolean; // permiso arl_afiliacion (editar)
   esAdmin: boolean; // empresas contratantes
   onChanged: () => Promise<void>;
+  onAbrirEnPersonal: (contratistaId: string, tab: FichaTab) => void; // los datos de la persona se llenan allá
 }
 
 interface DatosSeccion {
@@ -47,7 +50,7 @@ const errorDe = (err: unknown, otro: string) => (err instanceof Error ? err.mess
 // "Descargada" hasta que se confirme que Positiva la aceptó. Si Positiva la
 // devuelve, su motivo queda como observación por subsanar, arriba de todo;
 // solo se cierra al registrar la subsanación, no al confirmar.
-export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, projectName, puedeVer, puedeLlenar, puedeDescargar, esAdmin, onChanged }) => {
+export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, projectName, puedeVer, puedeLlenar, puedeDescargar, esAdmin, onChanged, onAbrirEnPersonal }) => {
   const [plantilla, setPlantilla] = useState<Plantilla | null>(null);
   const [datos, setDatos] = useState<DatosSeccion | null>(null);
   const [error, setError] = useState('');
@@ -108,13 +111,6 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
     if (next.has(campo)) next.delete(campo); else next.add(campo);
     return next;
   });
-
-  const guardarCampos = async (c: Contratista, cambios: Record<string, unknown>) => {
-    setError('');
-    setNotice('');
-    await contratacionRequest('PATCH', {}, { kind: 'contratacionArlCampo', id: Number(c.id), data: cambios });
-    await onChanged();
-  };
 
   const guardarOcupacion = async (cargo: string, codigo: string) => {
     setError('');
@@ -267,7 +263,7 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
         <div className="flex flex-wrap items-center gap-2 border-b border-blue-50 p-3.5">
           <ShieldCheck className="h-4 w-4 text-blue-600" />
           <h3 className="text-sm font-bold text-[#0b1a3a]">Lo que falta, por campo</h3>
-          <span className="text-xs text-slate-500">Quien tenga varios campos vacíos aparece en cada grupo y queda lista cuando los completa.</span>
+          <span className="text-xs text-slate-500">Los datos de cada persona se llenan en su ficha de Personal; aquí solo se define el código de ocupación de cada cargo.</span>
         </div>
         {grupos.length === 0 && (
           <p className="p-4 text-xs text-slate-600">{pendientes.length ? 'Todas las personas sin ARL tienen sus datos completos.' : 'No hay personas pendientes de afiliación.'}</p>
@@ -294,7 +290,7 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
                           <p className="text-[12px] font-semibold text-[#1b2f57] hover:text-blue-700">{fullName(c)}</p>
                           <p className="text-[11px] text-slate-500">{c.tipoDocumento || 'CC'} {c.cedula || '—'} · Inicio {fmtDate(c.fechaInicio)} · EPS {c.eps || '—'} · Falta {detalle}</p>
                         </button>
-                        <CampoEditor key={`${c.id}-${g.campo}`} campo={g.campo} contratista={c} catalogos={plantilla.catalogos} editable={puedeLlenar} onSave={(cambios) => guardarCampos(c, cambios)} onError={setError} />
+                        <button type="button" onClick={() => onAbrirEnPersonal(c.id, pestanaDe(g.campo))} className={BOTON_SUAVE}>Abrir en Personal</button>
                       </div>
                     );
                   })}
@@ -308,7 +304,7 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
         <div className="flex items-center gap-2 border-b border-blue-50 p-3.5">
           <Users className="h-4 w-4 text-blue-600" />
           <h3 className="text-sm font-bold text-[#0b1a3a]">Personas sin ARL</h3>
-          <span className="text-xs text-slate-500">Toca una persona para ver y llenar todos sus datos de ARL y su historial de afiliaciones.</span>
+          <span className="text-xs text-slate-500">Toca una persona para ver lo que le falta, sus observaciones y su historial de afiliaciones.</span>
         </div>
         <div className="max-h-96 overflow-y-auto">
           {conSemaforo.map(({ f, tramite }) => {
@@ -388,10 +384,7 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
           fila={fichaFila}
           faltantes={propios(fichaFila)}
           codigoOcupacion={ocupacionDe(fichaContratista.cargo)}
-          empresa={empresa}
-          catalogos={plantilla.catalogos}
-          editable={puedeLlenar}
-          onSave={async (cambios) => { await guardarCampos(fichaContratista, cambios); }}
+          onAbrirEnPersonal={() => onAbrirEnPersonal(fichaContratista.id, pestanaDe(propios(fichaFila).find((x) => x.campo !== 'codigoOcupacion')?.campo))}
           onClose={() => setFicha(null)}
         />
       )}
@@ -462,107 +455,6 @@ const Resumen: React.FC<{ icon: typeof Users; label: string; value: number; hint
   </div>
 );
 
-// ---------------------------------------------------------------- controles
-
-// Departamento y municipio de la hoja DEPARTAMENTOS-MUNICIPIOS; se guarda
-// como "MUNICIPIO, DEPARTAMENTO".
-const MunicipioSelect: React.FC<{ value: string; catalogos: CatalogosArl; disabled: boolean; onChange: (v: string) => void; label: string }> = ({ value, catalogos, disabled, onChange, label }) => {
-  const actual = buscarMunicipio(value, catalogos.municipios).municipio;
-  const [depto, setDepto] = useState(actual ? String(actual.codigoDepartamento) : '');
-  const deptos = useMemo(() => [...new Map<number, string>(catalogos.municipios.map((m) => [m.codigoDepartamento, m.departamento])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'es')), [catalogos]);
-  const municipios = catalogos.municipios.filter((m) => String(m.codigoDepartamento) === depto).sort((a, b) => a.municipio.localeCompare(b.municipio, 'es'));
-  return (
-    <div className="flex gap-1.5">
-      <select value={depto} disabled={disabled} onChange={(e) => { setDepto(e.target.value); onChange(''); }} className={`${INPUT} w-40`} aria-label={`${label}: departamento`}>
-        <option value="">Departamento…</option>
-        {deptos.map(([codigo, nombre]) => <option key={codigo} value={codigo}>{nombre}</option>)}
-      </select>
-      <select value={actual && String(actual.codigoDepartamento) === depto ? `${actual.municipio}, ${actual.departamento}` : value} disabled={disabled || !depto} onChange={(e) => onChange(e.target.value)} className={`${INPUT} w-44`} aria-label={`${label}: municipio`}>
-        <option value="">Municipio…</option>
-        {municipios.map((m) => <option key={m.codigoMunicipio} value={`${m.municipio}, ${m.departamento}`}>{m.municipio}</option>)}
-      </select>
-    </div>
-  );
-};
-
-const EpsSelect: React.FC<{ value: string; catalogos: CatalogosArl; disabled: boolean; onChange: (v: string) => void }> = ({ value, catalogos, disabled, onChange }) => {
-  const opciones = [...catalogos.codigosEps].sort((a, b) => a[1].localeCompare(b[1], 'es'));
-  const enLista = opciones.some(([, nombre]) => nombre === value);
-  return (
-    <select value={enLista ? value : ''} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={`${INPUT} w-56`} aria-label="EPS">
-      <option value="">{value && !enLista ? `${value} (elegir de la lista)` : 'Elegir EPS…'}</option>
-      {opciones.map(([codigo, nombre]) => <option key={codigo} value={nombre}>{nombre} · {codigo}</option>)}
-    </select>
-  );
-};
-
-// El control de un campo; devuelve los cambios a guardar.
-function control(campo: CampoArl, valor: string, setValor: (v: string) => void, catalogos: CatalogosArl, disabled: boolean, tipoDocumento: string, setTipoDocumento: (v: string) => void) {
-  const props = { value: valor, disabled, className: `${INPUT} w-56` };
-  switch (campo) {
-    case 'fechaNacimiento': case 'fechaInicio': case 'fechaFin':
-      return <input type="date" min="1940-01-01" max="2100-12-31" {...props} onChange={(e) => setValor(e.target.value)} aria-label={campo} />;
-    case 'sexo': case 'afp': {
-      const opciones = campo === 'sexo' ? SEXOS_ARL : AFPS_ARL;
-      return (
-        <select {...props} onChange={(e) => setValor(e.target.value)} aria-label={campo}>
-          <option value="">Elegir…</option>
-          {opciones.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-        </select>
-      );
-    }
-    case 'municipioResidencia': case 'municipio':
-      return <MunicipioSelect value={valor} catalogos={catalogos} disabled={disabled} onChange={setValor} label={campo === 'municipio' ? 'Municipio donde labora' : 'Municipio de residencia'} />;
-    case 'eps':
-      return <EpsSelect value={valor} catalogos={catalogos} disabled={disabled} onChange={setValor} />;
-    case 'cedula':
-      return (
-        <div className="flex gap-1.5">
-          <select value={tipoDocumento || 'CC'} disabled={disabled} onChange={(e) => setTipoDocumento(e.target.value)} className={`${INPUT} w-20`} aria-label="Tipo de documento">
-            {TIPOS_DOCUMENTO_ARL.map((o) => <option key={o.value} value={o.value}>{o.value}</option>)}
-          </select>
-          <input {...props} className={`${INPUT} w-40`} onChange={(e) => setValor(e.target.value)} aria-label="Número de documento" />
-        </div>
-      );
-    case 'actividadEconomica':
-      return <input {...props} inputMode="numeric" maxLength={7} placeholder="7 dígitos (vacío = el de la empresa)" onChange={(e) => setValor(e.target.value.replace(/\D/g, ''))} aria-label="Actividad económica" />;
-    default:
-      return (
-        <input {...props} type={campo === 'correo' ? 'email' : campo === 'honorarios' || campo === 'celular' ? 'tel' : 'text'}
-          placeholder={campo === 'direccion' ? 'Calle 10 # 5-20, barrio' : ''} onChange={(e) => setValor(e.target.value)} aria-label={campo} />
-      );
-  }
-}
-
-const valorDe = (c: Contratista, campo: CampoArl) => String((c as unknown as Record<string, unknown>)[campo] ?? '');
-const cambiosDe = (campo: CampoArl, valor: string, tipoDocumento: string): Record<string, unknown> => {
-  if (campo === 'honorarios') return { honorarios: valor === '' ? null : Number(valor.replace(/\D/g, '')) };
-  if (campo === 'cedula') return { cedula: valor, tipoDocumento: tipoDocumento === 'CC' ? '' : tipoDocumento };
-  return { [campo]: valor };
-};
-
-// Una casilla, solo para el campo del grupo.
-const CampoEditor: React.FC<{
-  campo: CampoArl; contratista: Contratista; catalogos: CatalogosArl; editable: boolean;
-  onSave: (cambios: Record<string, unknown>) => Promise<void>; onError: (msg: string) => void;
-}> = ({ campo, contratista, catalogos, editable, onSave, onError }) => {
-  const inicial = valorDe(contratista, campo);
-  const [valor, setValor] = useState(inicial);
-  const [tipoDocumento, setTipoDocumento] = useState(contratista.tipoDocumento || 'CC');
-  const [saving, setSaving] = useState(false);
-  const guardar = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSaving(true);
-    try { await onSave(cambiosDe(campo, valor.trim(), tipoDocumento)); } catch (err) { onError(errorDe(err, 'No fue posible guardar.')); } finally { setSaving(false); }
-  };
-  return (
-    <form onSubmit={guardar} className="flex items-center gap-1.5">
-      {control(campo, valor, setValor, catalogos, !editable || saving, tipoDocumento, setTipoDocumento)}
-      {editable && <button type="submit" disabled={saving || (!valor.trim() && campo !== 'actividadEconomica') || (valor.trim() === inicial && tipoDocumento === (contratista.tipoDocumento || 'CC'))} className={BOTON}>{saving ? 'Guardando…' : 'Guardar'}</button>}
-    </form>
-  );
-};
-
 const OcupacionRow: React.FC<{
   cargo: string; personas: number; codigo: string; catalogos: CatalogosArl; editable: boolean;
   onSave: (cargo: string, codigo: string) => Promise<void>; onError: (msg: string) => void;
@@ -589,38 +481,12 @@ const OcupacionRow: React.FC<{
 
 // ------------------------------------------------------------- ficha ARL
 
-const CAMPOS_FICHA: { campo: CampoArl; label: string }[] = [
-  { campo: 'cedula', label: 'Documento' },
-  { campo: 'apellidos', label: 'Apellidos' },
-  { campo: 'nombres', label: 'Nombres' },
-  { campo: 'fechaNacimiento', label: 'Fecha de nacimiento' },
-  { campo: 'sexo', label: 'Sexo' },
-  { campo: 'correo', label: 'Correo electrónico' },
-  { campo: 'celular', label: 'Celular' },
-  { campo: 'direccion', label: 'Dirección de residencia' },
-  { campo: 'municipioResidencia', label: 'Municipio de residencia' },
-  { campo: 'eps', label: 'EPS' },
-  { campo: 'afp', label: 'Fondo de pensiones (AFP)' },
-  { campo: 'municipio', label: 'Municipio donde labora' },
-  { campo: 'fechaInicio', label: 'Inicio del contrato' },
-  { campo: 'fechaFin', label: 'Fin del contrato' },
-  { campo: 'honorarios', label: 'Honorarios mensuales' },
-  { campo: 'actividadEconomica', label: 'Actividad económica propia (riesgo)' },
-];
-
-// Todos los datos de ARL de una persona en un formulario, con listas de la
-// plantilla. Nada bloquea el guardado: lo que falte queda marcado y aparece
-// en los grupos de la sección. Debajo, su historial de afiliaciones.
+// Lo que le falta a la persona, sus observaciones de la ARL y su historial de
+// afiliaciones. Los datos se llenan en su ficha de Personal.
 const FichaArl: React.FC<{
-  contratista: Contratista; fila: FilaArl; faltantes: FilaArl['faltantes']; codigoOcupacion: string; empresa: EmpresaArl | null;
-  catalogos: CatalogosArl; editable: boolean; onSave: (cambios: Record<string, unknown>) => Promise<void>; onClose: () => void;
-}> = ({ contratista, fila, faltantes, codigoOcupacion, empresa, catalogos, editable, onSave, onClose }) => {
-  const inicial = () => Object.fromEntries(CAMPOS_FICHA.map(({ campo }) => [campo, valorDe(contratista, campo)])) as Record<CampoArl, string>;
-  const [form, setForm] = useState<Record<CampoArl, string>>(inicial);
-  const [tipoDocumento, setTipoDocumento] = useState(contratista.tipoDocumento || 'CC');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  contratista: Contratista; fila: FilaArl; faltantes: FilaArl['faltantes']; codigoOcupacion: string;
+  onAbrirEnPersonal: () => void; onClose: () => void;
+}> = ({ contratista, fila, faltantes, codigoOcupacion, onAbrirEnPersonal, onClose }) => {
   const [afiliaciones, setAfiliaciones] = useState<AfiliacionArl[] | null>(null);
   const [observaciones, setObservaciones] = useState<ObservacionContrato[] | null>(null);
   const [errorObservaciones, setErrorObservaciones] = useState('');
@@ -637,58 +503,27 @@ const FichaArl: React.FC<{
       .catch((err) => setErrorObservaciones(errorDe(err, 'No fue posible cargar las observaciones.')));
   }, [contratista.id]);
 
-  const original = inicial();
-  const guardar = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const cambios = CAMPOS_FICHA.reduce<Record<string, unknown>>((acc, { campo }) => {
-      if (form[campo].trim() !== original[campo]) Object.assign(acc, cambiosDe(campo, form[campo].trim(), tipoDocumento));
-      return acc;
-    }, {});
-    if (tipoDocumento !== (contratista.tipoDocumento || 'CC')) cambios.tipoDocumento = tipoDocumento === 'CC' ? '' : tipoDocumento;
-    if (!Object.keys(cambios).length) { setNotice('No hay cambios.'); return; }
-    setSaving(true);
-    setError('');
-    setNotice('');
-    try {
-      await onSave(cambios);
-      setNotice('Datos de ARL guardados.');
-    } catch (err) {
-      setError(errorDe(err, 'No fue posible guardar.'));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const faltaEn = (campo: CampoArl) => faltantes.filter((f) => f.campo === campo).map((f) => f.texto).join('; ');
-  const actividad = contratista.actividadEconomica || empresa?.actividadEconomica || '';
-  const infoActividad = catalogos.actividades.get(actividad);
-
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50" role="dialog" aria-modal="true" aria-label={`Datos de ARL de ${fullName(contratista)}`}>
+    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50" role="dialog" aria-modal="true" aria-label={`ARL de ${fullName(contratista)}`}>
       <button type="button" className="flex-1 cursor-default" onClick={onClose} aria-label="Cerrar" tabIndex={-1} />
       <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-bold text-slate-900">Datos de ARL · {fullName(contratista)}</h3>
+            <h3 className="truncate text-sm font-bold text-slate-900">ARL · {fullName(contratista)}</h3>
             <p className="text-[11px] text-slate-500">{faltantes.length ? `Faltan ${faltantes.length} dato(s) para la plantilla.` : 'Lista para la plantilla.'} {contratista.cargo || 'Sin cargo'} · código de ocupación {codigoOcupacion || 'sin definir (se pone por cargo)'}</p>
           </div>
           <button type="button" onClick={onClose} aria-label="Cerrar" className="text-slate-400 hover:text-slate-600"><X className="h-4 w-4" /></button>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
-          {notice && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800" role="status">{notice}</p>}
-          {error && <p className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700" role="alert">{error}</p>}
-          <form id="ficha-arl" onSubmit={guardar} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {CAMPOS_FICHA.map(({ campo, label }) => (
-              <div key={campo} className={`space-y-1 ${['municipioResidencia', 'municipio', 'cedula', 'direccion'].includes(campo) ? 'sm:col-span-2' : ''}`}>
-                <span className="text-[11px] font-semibold text-slate-600">{label}</span>
-                {control(campo, form[campo], (v) => setForm((prev) => ({ ...prev, [campo]: v })), catalogos, !editable || saving, tipoDocumento, setTipoDocumento)}
-                {campo === 'actividadEconomica' && (
-                  <p className="text-[11px] text-slate-500">{infoActividad ? `Se usa ${actividad}, riesgo ${infoActividad.riesgo}${contratista.actividadEconomica ? '' : ' (el de la empresa)'}.` : 'Sin actividad válida.'}</p>
-                )}
-                {faltaEn(campo) && <p className="text-[11px] font-semibold text-amber-700">Falta: {faltaEn(campo)}</p>}
-              </div>
-            ))}
-          </form>
+          <div className="space-y-2">
+            <h4 className="text-xs font-bold text-slate-800">Lo que falta para la plantilla</h4>
+            {faltantes.length === 0 && <p className="text-[11px] text-slate-500">Nada: tiene todos los datos.</p>}
+            {faltantes.length > 0 && (
+              <ul className="list-disc space-y-0.5 pl-4 text-xs text-slate-700">
+                {faltantes.map((f) => <li key={`${f.campo}-${f.texto}`}>{f.texto}{f.campo === 'codigoOcupacion' ? ' (se define aquí, en "Lo que falta, por campo")' : ''}</li>)}
+              </ul>
+            )}
+          </div>
 
           <div className="space-y-2">
             <h4 className="text-xs font-bold text-slate-800">Observaciones de la ARL</h4>
@@ -720,12 +555,10 @@ const FichaArl: React.FC<{
           </div>
           <p className="text-[11px] text-slate-400">Valor del contrato calculado: {fmtMoney(typeof fila.valores[21] === 'number' ? fila.valores[21] : null)}</p>
         </div>
-        {editable && (
-          <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
-            <button type="button" onClick={onClose} className={BOTON_SUAVE}>Cerrar</button>
-            <button type="submit" form="ficha-arl" disabled={saving} className={BOTON}>{saving ? 'Guardando…' : 'Guardar datos de ARL'}</button>
-          </div>
-        )}
+        <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
+          <button type="button" onClick={onClose} className={BOTON_SUAVE}>Cerrar</button>
+          <button type="button" onClick={onAbrirEnPersonal} className={BOTON}>Abrir en Personal</button>
+        </div>
       </div>
     </div>
   );
