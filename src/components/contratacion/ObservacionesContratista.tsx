@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, MessageSquarePlus, Trash2 } from 'lucide-react';
-import { DOCUMENTOS_CONTRATACION, contratacionRequest, fmtDate } from './contratacionShared';
+import { DOCUMENTOS_CONTRATACION, contratacionRequest, fmtMomento } from './contratacionShared';
 
 interface DocumentoObservado { key: string; label: string; nota: string; subsanacion?: string }
 
-interface ObservacionContrato {
+export interface ObservacionContrato {
   id: string;
   texto: string;
   documentos: DocumentoObservado[];
@@ -14,9 +14,6 @@ interface ObservacionContrato {
   subsanacionAutor: string;
   subsanadaEn: string | null;
 }
-
-// "2026-12-04 10:51" → "04/12/2026 10:51"
-const fmtMomento = (fecha: string) => `${fmtDate(fecha.slice(0, 10))} ${fecha.slice(11)}`;
 
 interface SubsanarFormProps {
   observacion: ObservacionContrato;
@@ -247,12 +244,13 @@ interface ObservacionesContratistaProps {
   contratistaId: string;
   canEdit: boolean;
   canDelete: boolean; // solo administradores
+  onChanged: () => Promise<void>; // refresca la campana y el semáforo
 }
 
 // Observaciones sobre el proceso de contratación de la persona: cada una
 // puede señalar puntos del checklist de documentos (con su nota) y luego
 // recibir su subsanación. Independiente del historial de fechas del contrato.
-export const ObservacionesContratista: React.FC<ObservacionesContratistaProps> = ({ contratistaId, canEdit, canDelete }) => {
+export const ObservacionesContratista: React.FC<ObservacionesContratistaProps> = ({ contratistaId, canEdit, canDelete, onChanged }) => {
   const [observaciones, setObservaciones] = useState<ObservacionContrato[] | null>(null);
   const [error, setError] = useState('');
   const [agregando, setAgregando] = useState(false);
@@ -270,11 +268,13 @@ export const ObservacionesContratista: React.FC<ObservacionesContratistaProps> =
 
   useEffect(() => { void cargar(); }, [cargar]);
 
+  const actualizar = (data: ObservacionContrato[]) => { setObservaciones(data); void onChanged(); };
+
   const eliminar = async (id: string) => {
     if (!window.confirm('¿Eliminar esta observación? Esta acción no se puede deshacer.')) return;
     try {
       const data = await contratacionRequest<ObservacionContrato[]>('DELETE', { kind: 'contratistaObservacion', id });
-      if (vivo.current) { setObservaciones(data); setError(''); }
+      if (vivo.current) { actualizar(data); setError(''); }
     } catch (e) {
       if (vivo.current) setError(e instanceof Error ? e.message : 'No fue posible eliminar la observación.');
     }
@@ -305,7 +305,7 @@ export const ObservacionesContratista: React.FC<ObservacionesContratistaProps> =
         <NuevaObservacionForm
           contratistaId={contratistaId}
           onCancelar={() => setAgregando(false)}
-          onCreada={(data) => { setObservaciones(data); setAgregando(false); }}
+          onCreada={(data) => { actualizar(data); setAgregando(false); }}
         />
       )}
 
@@ -314,7 +314,7 @@ export const ObservacionesContratista: React.FC<ObservacionesContratistaProps> =
           ? <p className="text-xs text-slate-500">Aún no hay observaciones registradas.</p>
           : <ul className="space-y-2">
               {observaciones.map((o) => (
-                <Entrada key={o.id} observacion={o} canEdit={canEdit} canDelete={canDelete} onSubsanada={setObservaciones} onEliminar={() => void eliminar(o.id)} />
+                <Entrada key={o.id} observacion={o} canEdit={canEdit} canDelete={canDelete} onSubsanada={actualizar} onEliminar={() => void eliminar(o.id)} />
               ))}
             </ul>
       )}

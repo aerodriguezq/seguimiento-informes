@@ -13,8 +13,8 @@ import { resumenIbc, revisarIbc } from './contratacion-ibc.js';
 import { CertificadoError, descargarCertificadoSOI } from './contratacion-certificados.js';
 import { codigoEpsDePlanilla, epsDePlanilla } from './contratacion-eps.js';
 import {
-  AFPS_ARL, DATOS_ARL_VACIOS, EMPRESA_ARL_VACIA, NIT_CON_SUBEMPRESA, PREFIJO_NOVEDAD_ARL, SEXOS_ARL, SUBSANACION_NOVEDAD_ARL, TIPOS_DOCUMENTO_ARL,
-  TIPOS_DOCUMENTO_CONTRATANTE, claveCargo, type DatosArl, type EmpresaArl,
+  AFPS_ARL, DATOS_ARL_VACIOS, DOCUMENTO_ARL, EMPRESA_ARL_VACIA, NIT_CON_SUBEMPRESA, PREFIJO_DEVOLUCION_ARL, PREFIJO_NOVEDAD_ARL, SEXOS_ARL, SUBSANACION_NOVEDAD_ARL, TIPOS_DOCUMENTO_ARL,
+  TIPOS_DOCUMENTO_CONTRATANTE, claveCargo, esObservacionArl, type DatosArl, type EmpresaArl,
 } from './contratacion-arl.js';
 
 // Seguimiento del personal contratado y sus cuentas de cobro. Vive fuera de
@@ -334,11 +334,12 @@ export async function handleContratacion(
     if (kind === 'contratacion' && request.method === 'GET') {
       const projectId = parseId(request.query.projectId, 'El proyecto');
       await assertProject(projectId);
-      const [contratistas, cuentas, devoluciones] = await Promise.all([
-        fetchContratistas(sql, projectId), fetchCuentas(sql, projectId), fetchDevoluciones(sql, projectId),
+      const [contratistas, cuentas, devoluciones, observaciones] = await Promise.all([
+        fetchContratistas(sql, projectId), fetchCuentas(sql, projectId), fetchDevoluciones(sql, projectId), fetchObservacionesPendientes(sql, projectId),
       ]);
       return ok(contratistas.map((c) => ({
         ...mapContratista(c),
+        observacionesPendientes: observaciones.filter((o) => o.contratistaId === String(c.id)).map(({ contratistaId, ...o }) => o),
         cuentas: cuentas.filter((cuenta) => String(cuenta.contratistaId) === String(c.id)).map((cuenta) => ({
           ...mapCuenta(cuenta),
           devoluciones: devoluciones.filter((d) => String(d.cuentaId) === String(cuenta.id)).map(({ cuentaId, ...d }) => d),
@@ -773,6 +774,31 @@ export async function handleContratacion(
       return ok(mapContratista(actualizado));
     }
 
+    // Subsanar desde la sección ARL una observación de la ARL (las demás se
+    // subsanan en la ficha, con permiso de Contratación).
+    if (kind === 'contratacionNovedadArl' && request.method === 'PATCH') {
+      await exigirArl('arl', 'subsanar observaciones de la ARL');
+      const id = parseId(data.observacionId, 'La observación');
+      const [row] = (await sql`
+        SELECT contratista_id AS "contratistaId", texto, documentos, subsanada_en IS NOT NULL AS subsanada
+        FROM contratista_observaciones WHERE observacion_id = ${id}
+      `) as any[];
+      if (!row) throw new HttpError(404, 'Esa observación ya no existe.');
+      const contratistaId = Number(row.contratistaId);
+      await assertProject(await projectOfContratista(sql, contratistaId));
+      if (!esObservacionArl({ texto: row.texto, documentos: Array.isArray(row.documentos) ? row.documentos : [] })) throw new HttpError(400, 'Esa observación no es de la ARL.');
+      const subsanacion = text(data.subsanacion);
+      if (!subsanacion) throw new HttpError(400, 'Escribe qué se corrigió.');
+      if (subsanacion.length > 2000) throw new HttpError(400, 'La subsanación no puede pasar de 2.000 caracteres.');
+      const cerradas = (await sql`
+        UPDATE contratista_observaciones SET subsanacion_texto = ${subsanacion}, subsanacion_autor_email = ${autor}, subsanada_en = NOW()
+        WHERE observacion_id = ${id} AND subsanada_en IS NULL RETURNING observacion_id
+      `) as any[];
+      if (!cerradas.length) throw new HttpError(409, 'Esa observación ya estaba subsanada.');
+      await sincronizarObservacionesContrato(sql, contratistaId);
+      return ok({ id: String(id) });
+    }
+
     // Novedades de la plantilla ARL: a quien le falta algo se le deja una
     // observación (o se actualiza la que ya tenía pendiente); a quien ya no le
     // falta nada se le da por subsanada. Va con la descarga.
@@ -865,7 +891,12 @@ export async function handleContratacion(
       if (request.method === 'PATCH') {
         const id = parseId(data.afiliacionId, 'La afiliación');
         const estado = text(data.estado);
-        if (estado !== 'Confirmada' && estado !== 'Anulada') throw new HttpError(400, 'Estado de afiliación no válido.');
+        // "Devuelta" no es un estado guardado: la afiliación sigue esperando a
+        // Positiva y el motivo queda como observación por subsanar.
+        const motivo = text(data.motivo);
+        if (estado === 'Devuelta' && !motivo) throw new HttpError(400, 'Escribe las observaciones de Positiva.');
+        if (motivo.length > 1900) throw new HttpError(400, 'Las observaciones no pueden pasar de 1.900 caracteres.');
+        if (estado !== 'Confirmada' && estado !== 'Anulada' && estado !== 'Devuelta') throw new HttpError(400, 'Estado de afiliación no válido.');
         const [row] = (await sql`SELECT contratista_id AS "contratistaId", estado FROM arl_afiliaciones WHERE afiliacion_id = ${id}`) as any[];
         if (!row) throw new HttpError(404, 'Esa afiliación ya no existe.');
         const contratistaId = Number(row.contratistaId);
@@ -878,6 +909,12 @@ export async function handleContratacion(
               jsonb_build_object('por', ${autor}::text, 'en', TO_CHAR(NOW() AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD')))
             WHERE contratista_id = ${contratistaId}
           `;
+        } else if (estado === 'Devuelta') {
+          await sql`
+            INSERT INTO contratista_observaciones (contratista_id, texto, documentos, autor_email)
+            VALUES (${contratistaId}, ${`${PREFIJO_DEVOLUCION_ARL} ${motivo}`}, ${JSON.stringify([{ ...DOCUMENTO_ARL, nota: '' }])}::jsonb, ${autor})
+          `;
+          await sincronizarObservacionesContrato(sql, contratistaId);
         } else {
           await sql`UPDATE arl_afiliaciones SET estado = 'Anulada' WHERE afiliacion_id = ${id}`;
         }
@@ -1699,6 +1736,22 @@ async function fetchObservacionesContrato(sql: SqlClient, contratistaId: number)
     LIMIT 200
   `) as any[];
   return observaciones.map((row) => ({ ...row, id: String(row.id), documentos: Array.isArray(row.documentos) ? row.documentos : [] }));
+}
+
+// Las que siguen sin subsanar en un proyecto, de la más antigua a la más
+// reciente: alimentan la campana y el semáforo.
+async function fetchObservacionesPendientes(sql: SqlClient, projectId: number) {
+  const filas = (await sql`
+    SELECT o.observacion_id::text AS id, o.contratista_id::text AS "contratistaId", o.texto, o.documentos,
+      COALESCE(NULLIF(u.nombre, ''), o.autor_email, '') AS autor,
+      TO_CHAR(o.creada_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS fecha
+    FROM contratista_observaciones o
+    JOIN contratistas c ON c.contratista_id = o.contratista_id
+    LEFT JOIN usuarios_autorizados u ON u.email = o.autor_email
+    WHERE c.proyecto_id = ${projectId} AND o.subsanada_en IS NULL
+    ORDER BY o.creada_en, o.observacion_id
+  `) as any[];
+  return filas.map((o) => ({ ...o, documentos: Array.isArray(o.documentos) ? o.documentos : [] }));
 }
 
 // contratistas.observaciones = todas las observaciones unidas, una por línea,
