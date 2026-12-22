@@ -13,7 +13,7 @@ import { resumenIbc, revisarIbc } from './contratacion-ibc.js';
 import { CertificadoError, descargarCertificadoSOI } from './contratacion-certificados.js';
 import { codigoEpsDePlanilla, epsDePlanilla } from './contratacion-eps.js';
 import {
-  AFPS_ARL, DATOS_ARL_VACIOS, DOCUMENTO_ARL, EMPRESA_ARL_VACIA, NIT_CON_SUBEMPRESA, PREFIJO_DEVOLUCION_ARL, PREFIJO_NOVEDAD_ARL, SEXOS_ARL, SUBSANACION_NOVEDAD_ARL, TIPOS_DOCUMENTO_ARL,
+  AFPS_ARL, CAMPOS_DATOS_ARL, DATOS_ARL_VACIOS, DOCUMENTO_ARL, EMPRESA_ARL_VACIA, NIT_CON_SUBEMPRESA, PREFIJO_DEVOLUCION_ARL, PREFIJO_NOVEDAD_ARL, SEXOS_ARL, SUBSANACION_NOVEDAD_ARL, TIPOS_DOCUMENTO_ARL,
   TIPOS_DOCUMENTO_CONTRATANTE, claveCargo, esObservacionArl, type DatosArl, type EmpresaArl,
 } from './contratacion-arl.js';
 
@@ -126,8 +126,9 @@ function parseDatosArl(data: any): DatosArl {
   };
   const correo = text(valor('correo'));
   if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(correo)) throw new HttpError(400, `El correo "${correo}" no es válido.`);
+  const actividadEconomica = text(valor('actividadEconomica'));
+  if (actividadEconomica && !/^\d{7}$/.test(actividadEconomica)) throw new HttpError(400, 'La actividad económica tiene 7 dígitos.');
   return {
-    ...DATOS_ARL_VACIOS,
     tipoDocumento: opcion('tipoDocumento', TIPOS_DOCUMENTO_ARL, 'Tipo de documento'),
     fechaNacimiento: parseDate(valor('fechaNacimiento'), 'Fecha de nacimiento'),
     sexo: opcion('sexo', SEXOS_ARL, 'Sexo'),
@@ -135,6 +136,7 @@ function parseDatosArl(data: any): DatosArl {
     direccion: text(valor('direccion')),
     municipioResidencia: text(valor('municipioResidencia')),
     afp: opcion('afp', AFPS_ARL, 'AFP'),
+    actividadEconomica,
   };
 }
 
@@ -744,32 +746,22 @@ export async function handleContratacion(
       throw new HttpError(405, 'Operación no soportada.');
     }
 
-    // Un dato de la persona que falta para la plantilla, desde la sección ARL
-    // (con el permiso arl, sin necesitar el de edición de Contratación).
+    // Los datos ARL de la persona, desde su ficha en Personal, para quien tiene
+    // el permiso arl pero no el de edición de Contratación. El resto de la
+    // ficha solo se cambia con ese otro permiso (kind contratista).
     if (kind === 'contratacionArlCampo' && request.method === 'PATCH') {
       await exigirArl('arl', 'llenar los datos de la ARL');
       const id = parseId(body.id, 'El contratista');
       const projectId = await projectOfContratista(sql, id);
       await assertProject(projectId);
-      const PERMITIDOS = ['cedula', 'nombres', 'apellidos', 'celular', 'eps', 'municipio', 'fechaInicio', 'fechaFin', 'honorarios',
-        'tipoDocumento', 'fechaNacimiento', 'sexo', 'correo', 'direccion', 'municipioResidencia', 'afp', 'actividadEconomica'];
-      const cambios = Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => PERMITIDOS.includes(key)));
-      if (!Object.keys(cambios).length) throw new HttpError(400, 'No hay datos para guardar.');
-      if ('actividadEconomica' in cambios) {
-        const actividad = text(cambios.actividadEconomica);
-        if (actividad && !/^\d{7}$/.test(actividad)) throw new HttpError(400, 'La actividad económica tiene 7 dígitos.');
+      const claves = Object.keys(data);
+      if (!claves.length) throw new HttpError(400, 'No hay datos para guardar.');
+      if (claves.some((key) => !(CAMPOS_DATOS_ARL as string[]).includes(key))) {
+        throw new HttpError(403, 'Aquí solo se guardan los datos de la ARL. El resto de la ficha se cambia en Personal, con permiso de edición en Contratación.');
       }
       const [current] = await fetchContratistas(sql, projectId, id);
-      const c = parseContratista({ ...current, ...cambios, observaciones: current.observaciones });
-      validarFechasContrato(c);
-      await sql`
-        UPDATE contratistas SET nombres = ${c.nombres}, apellidos = ${c.apellidos}, cedula = ${c.cedula}, celular = ${c.celular},
-          eps = ${c.eps}, municipio = ${c.municipio}, honorarios_mensuales = ${c.honorarios}::numeric,
-          fecha_inicio = ${c.fechaInicio}::date, fecha_fin = ${c.fechaFin}::date,
-          datos_arl = ${JSON.stringify(c.datosArl)}::jsonb, updated_at = NOW()
-        WHERE contratista_id = ${id}
-      `;
-      await registrarContrato(sql, autor, id, 'Cambio desde la sección ARL', cambiosDeContrato(current, c));
+      const datosArl = parseDatosArl({ datosArl: current.datosArl, ...data });
+      await sql`UPDATE contratistas SET datos_arl = ${JSON.stringify(datosArl)}::jsonb, updated_at = NOW() WHERE contratista_id = ${id}`;
       const [actualizado] = await fetchContratistas(sql, projectId, id);
       return ok(mapContratista(actualizado));
     }

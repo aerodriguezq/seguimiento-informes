@@ -164,7 +164,7 @@ export function valorContrato(honorarios: number | null, inicio: string | null, 
 
 type Valor = string | number | { fecha: string } | null;
 
-// Cada campo que se puede completar en la sección ARL. Una persona aparece en
+// Cada campo que pide la plantilla. En la sección ARL una persona aparece en
 // el grupo de cada campo que le falte.
 export type CampoArl =
   | 'cedula' | 'apellidos' | 'nombres' | 'fechaNacimiento' | 'sexo' | 'correo' | 'municipioResidencia' | 'direccion'

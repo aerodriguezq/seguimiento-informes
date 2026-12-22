@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { CheckCircle2, Plus, Reply, Trash2, X } from 'lucide-react';
 import { CampoConSugerencias, ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { CurrencyInput } from '../common/CurrencyInput';
@@ -7,6 +7,8 @@ import { HistorialContrato } from './HistorialContrato';
 import { ObservacionesContratista } from './ObservacionesContratista';
 import { PrevisionCuentas } from './PrevisionCuentas';
 import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './CuentaTimeline';
+import { DatosArlFicha, type CampoDatosArl } from './DatosArlFicha';
+import { CAMPOS_DATOS_ARL } from '../../../server/contratacion-arl';
 import { DateInput, Field, INPUT } from './contratacionFields';
 import { Seccion } from './ContratacionShell';
 import { CHECKLIST_CONTRATISTA, Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, contratacionRequest, fmtPeriodo, fullName, todayIso } from './contratacionShared';
@@ -15,6 +17,7 @@ const EMPTY_PERSONA = {
   nombres: '', apellidos: '', cedula: '', celular: '', celular2: '', cargo: '', municipio: '', eps: '', fechaExpedicionCedula: '', honorarios: '',
   fechaSolicitudDocumentos: '', documentosCompletos: 'Pendiente', fechaSolicitudJuridica: '', fechaRecepcionContrato: '',
   numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '',
+  tipoDocumento: '', fechaNacimiento: '', sexo: '', correo: '', direccion: '', municipioResidencia: '', afp: '', actividadEconomica: '',
 };
 type PersonaForm = typeof EMPTY_PERSONA;
 
@@ -29,7 +32,7 @@ function pickForm<T extends Record<string, string>>(empty: T, source: object): T
   return Object.fromEntries(Object.keys(empty).map((key) => [key, String((source as any)[key] ?? '')])) as T;
 }
 
-export type FichaTab = 'datos' | 'contratacion' | 'checklist';
+export type FichaTab = 'datos' | 'contratacion' | 'arl' | 'checklist';
 
 export interface CuentaDraft { id: string | null; form: Partial<CuentaForm>; foco?: string }
 
@@ -38,6 +41,7 @@ interface ContratistaDrawerProps {
   projectId: string;
   seccion: Seccion; // la ficha muestra la persona o sus cuentas, nunca ambas
   canEdit: boolean;
+  canEditArl: boolean; // permiso arl: solo la pestaña Datos ARL
   canDelete: boolean; // solo administradores
   cargos: string[];
   municipios: string[];
@@ -51,7 +55,7 @@ interface ContratistaDrawerProps {
 }
 
 export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
-  contratista, projectId, seccion, canEdit, canDelete, cargos, municipios, initialCuenta, initialTab, initialNotice, onClose, onCreated, onDelete, onChanged,
+  contratista, projectId, seccion, canEdit, canEditArl, canDelete, cargos, municipios, initialCuenta, initialTab, initialNotice, onClose, onCreated, onDelete, onChanged,
 }) => {
   const [form, setForm] = useState<PersonaForm>(contratista ? pickForm(EMPTY_PERSONA, contratista) : EMPTY_PERSONA);
   const [motivoCambioFechas, setMotivoCambioFechas] = useState('');
@@ -67,12 +71,21 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
     setEditingRaw(draft);
     setCuentaTouched(Boolean(draft?.id && Object.keys(draft.form).length));
   };
+  const editaArl = canEdit || (canEditArl && contratista !== null);
+  // Solo se mandan los datos ARL que se tocaron: así una ficha abierta hace
+  // rato no pisa lo que otra persona haya llenado mientras tanto.
+  const arlTocados = useRef(new Set<CampoDatosArl>());
   const verCuentas = seccion === 'cuentas' && contratista !== null;
 
   const set = (key: keyof PersonaForm) => (value: string) => {
     setIsDirty(true);
     setNotice('');
     setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const setArl = (campo: CampoDatosArl, valor: string) => {
+    arlTocados.current.add(campo);
+    set(campo)(valor);
   };
 
   const handleClose = () => {
@@ -97,6 +110,19 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
 
   const handleSave = async (event: React.FormEvent) => {
     event.preventDefault();
+    const datosArl = Object.fromEntries([...arlTocados.current].map((campo) => [campo, form[campo]]));
+    if (!canEdit) {
+      if (!editaArl || !contratista) return;
+      const guardado = await run(async () => {
+        await contratacionRequest('PATCH', {}, { kind: 'contratacionArlCampo', id: Number(contratista.id), data: datosArl });
+        await onChanged();
+      });
+      if (!guardado) return;
+      arlTocados.current.clear();
+      setIsDirty(false);
+      setNotice('Datos de ARL guardados.');
+      return;
+    }
     if (!form.nombres.trim()) {
       setTab('datos');
       setError('Los nombres son obligatorios.');
@@ -110,7 +136,8 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
       setError(fechas);
       return;
     }
-    const data = { ...form, honorarios: form.honorarios === '' ? null : Number(form.honorarios) };
+    const propios = Object.fromEntries(Object.entries(form).filter(([key]) => !(CAMPOS_DATOS_ARL as string[]).includes(key)));
+    const data = { ...propios, ...datosArl, honorarios: form.honorarios === '' ? null : Number(form.honorarios) };
     let createdId = '';
     const saved = await run(async () => {
       if (contratista) {
@@ -122,6 +149,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
       await onChanged();
     });
     if (!saved) return;
+    arlTocados.current.clear();
     setIsDirty(false);
     setMotivoCambioFechas('');
     setNotice('Datos guardados.');
@@ -174,6 +202,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           {([
             ['datos', 'Datos personales'],
             ['contratacion', 'Proceso de contratación'],
+            ['arl', 'Datos ARL'],
             ...(contratista ? [['checklist', `Checklist (${avanceChecklist(contratista)}/${CHECKLIST_CONTRATISTA.length})`]] : []),
           ] as [FichaTab, string][]).map(([key, label]) => (
             <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={`whitespace-nowrap border-b-2 px-3 py-2 text-xs font-semibold ${tab === key ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>{label}</button>
@@ -241,6 +270,17 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 )}
               </Section>
             </fieldset>
+            <fieldset disabled={!editaArl || isSaving}>
+              <Section title="Datos para la afiliación a la ARL" hidden={tab !== 'arl'}>
+                {!canEdit && editaArl && <p className="text-[11px] text-slate-500 sm:col-span-2">Con tu permiso puedes llenar esta pestaña. El resto de la ficha lo edita quien tiene permiso de edición en Contratación.</p>}
+                <DatosArlFicha
+                  form={form}
+                  persona={{ ...form, id: contratista?.id ?? '', honorarios: form.honorarios === '' ? null : Number(form.honorarios) }}
+                  onChange={setArl}
+                  onIrA={setTab}
+                />
+              </Section>
+            </fieldset>
           </form>}
 
           {!verCuentas && contratista && tab === 'checklist' && (
@@ -304,7 +344,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           )}
         </div>
 
-        {(canEdit || verCuentas) && (
+        {(canEdit || editaArl || verCuentas) && (
           <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-5 py-3">
             {contratista && canDelete && !verCuentas ? (
               <button type="button" onClick={handleDelete} disabled={isSaving} className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 disabled:opacity-50">
@@ -316,7 +356,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 ? <button type="button" onClick={handleClose} className="inline-flex items-center gap-1.5 rounded-md bg-[#d9534f] px-4 py-2 text-sm! font-bold! text-white hover:bg-[#c9302c]"><Reply className="h-4 w-4" /> Cerrar</button>
                 : <button type="button" onClick={handleClose} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Cerrar</button>}
               {!verCuentas && <button type="submit" form="contratista-form" disabled={isSaving || (contratista !== null && !isDirty)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">
-                {contratista ? 'Guardar datos' : 'Crear contratista'}
+                {!contratista ? 'Crear contratista' : canEdit ? 'Guardar datos' : 'Guardar datos de ARL'}
               </button>}
             </div>
           </div>
