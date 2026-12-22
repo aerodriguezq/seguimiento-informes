@@ -1261,8 +1261,8 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
   `) as any[];
   const rows = (await sql`
     SELECT file_id AS "fileId", nombre, mime_type AS "mimeType", tamano, enlace, tipo AS "tipoOcr", tipo_manual AS "tipoManual",
-      cedula_encontrada AS "cedulaEncontrada", error, texto, LEFT(texto, 300) AS extracto
-    FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY nombre
+      cedula_encontrada AS "cedulaEncontrada", error, texto, LEFT(texto, 300) AS extracto, general
+    FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY general DESC, nombre
   `) as any[];
   const [cuenta] = (await sql`
     SELECT TO_CHAR(cc.periodo, 'YYYY-MM-DD') AS periodo, c.eps, c.honorarios_mensuales AS honorarios,
@@ -1314,6 +1314,7 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
       alertas: [...(revision?.alertas ?? []), ...(ibc?.estado === 'corregir' ? [ibc.motivo] : [])],
       ibc,
       sePuedeVer: sePuedeVer(row.mimeType),
+      general: row.general,
     };
   });
   return { vinculo: vinculo ?? null, documentos, planilla: resumenPlanilla(documentos), ibc: resumenIbc(documentos), pendientes: documentos.filter((doc) => !doc.leido).length };
@@ -1460,33 +1461,40 @@ async function revisarCarpeta(sql: SqlClient, cuentaId: number, token: string, e
   if (!vinculo) throw new HttpError(400, 'Esta cuenta no tiene documentos de Drive vinculados.');
   const archivos: ArchivoDrive[] = await (vinculo.es_carpeta ? listarArchivos(token, vinculo.drive_id) : metadatos(token, vinculo.drive_id).then((a) => [a]))
     .catch((error) => errorDeEnlace(error, email));
+  // Los que vienen de la carpeta del contratista (no de la subcarpeta propia
+  // de esta cuenta) -- cédula, RUT, certificación bancaria -- se marcan como
+  // "general" para que la pantalla los distinga de los documentos propios.
+  const generales = new Set<string>();
   if (vinculo.carpetaPadreId) {
-    // La carpeta del contratista (la que se pegó) suele traer también
-    // documentos sueltos, comunes a todas sus cuentas -- cédula, RUT,
-    // certificación bancaria -- que no viven dentro de ninguna subcarpeta
-    // "Cuenta #N". nivel=2 evita que listarArchivos baje a esas subcarpetas:
-    // solo trae lo que está directo en la carpeta general.
+    // nivel=2 evita que listarArchivos baje a las subcarpetas "Cuenta #N" de
+    // la carpeta padre: solo trae lo que está directo ahí.
     const sueltos = await listarArchivos(token, vinculo.carpetaPadreId, 2).catch((error) => errorDeEnlace(error, email));
     const yaIncluidos = new Set(archivos.map((a) => a.id));
-    for (const suelto of sueltos) if (!yaIncluidos.has(suelto.id)) archivos.push(suelto);
+    for (const suelto of sueltos) {
+      if (!yaIncluidos.has(suelto.id)) archivos.push(suelto);
+      generales.add(suelto.id);
+    }
   }
   const existentes = new Map(((await sql`SELECT file_id, modificado FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`) as any[])
     .map((row) => [row.file_id as string, row.modificado as string]));
   for (const a of archivos) {
     const tamano = a.size ? Number(a.size) : null;
     const modificado = a.modifiedTime ?? '';
+    const general = generales.has(a.id);
     if (!existentes.has(a.id)) {
       await sql`
-        INSERT INTO cuenta_cobro_documentos (cuenta_id, file_id, nombre, mime_type, tamano, modificado, enlace)
-        VALUES (${cuentaId}, ${a.id}, ${a.name}, ${a.mimeType}, ${tamano}, ${modificado}, ${a.webViewLink ?? ''})
+        INSERT INTO cuenta_cobro_documentos (cuenta_id, file_id, nombre, mime_type, tamano, modificado, enlace, general)
+        VALUES (${cuentaId}, ${a.id}, ${a.name}, ${a.mimeType}, ${tamano}, ${modificado}, ${a.webViewLink ?? ''}, ${general})
         ON CONFLICT DO NOTHING
       `;
     } else if (existentes.get(a.id) !== modificado) {
       await sql`
         UPDATE cuenta_cobro_documentos SET nombre = ${a.name}, mime_type = ${a.mimeType}, tamano = ${tamano}, modificado = ${modificado},
-          enlace = ${a.webViewLink ?? ''}, tipo = NULL, texto = '', cedula_encontrada = NULL, error = '', leido_en = NULL
+          enlace = ${a.webViewLink ?? ''}, general = ${general}, tipo = NULL, texto = '', cedula_encontrada = NULL, error = '', leido_en = NULL
         WHERE cuenta_id = ${cuentaId} AND file_id = ${a.id}
       `;
+    } else {
+      await sql`UPDATE cuenta_cobro_documentos SET general = ${general} WHERE cuenta_id = ${cuentaId} AND file_id = ${a.id}`;
     }
   }
   const vigentes = new Set(archivos.map((a) => a.id));

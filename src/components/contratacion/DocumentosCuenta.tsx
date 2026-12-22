@@ -28,6 +28,7 @@ export interface DocumentoCuenta {
   alertas: string[]; // lo que hay que revisar de la planilla frente a la cuenta (período, EPS, sin pagar, IBC)
   ibc?: RevisionIbc | null; // IBC pagado frente al contrato (solo en la planilla y el certificado de aportes)
   sePuedeVer: boolean;
+  general: boolean; // vive en la carpeta del contratista, no en la subcarpeta de esta cuenta: aplica a todas sus cuentas
 }
 
 interface EstadoDocumentos {
@@ -55,6 +56,17 @@ const TipoChip: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
   return (
     <span className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${sinTipo ? 'border-amber-200 bg-amber-50 text-amber-800' : 'border-blue-200 bg-blue-50 text-blue-800'}`} title={doc.manual ? `Corregido a mano (el OCR dijo: ${doc.tipoOcr ?? 'aún sin leer'})` : 'Identificado por OCR'}>
       {doc.tipo}{doc.manual ? ' ✎' : ''}
+    </span>
+  );
+};
+
+// Vive en la carpeta del contratista (no en la subcarpeta de esta cuenta):
+// aplica a todas sus cuentas de cobro, no solo a esta.
+const GeneralAviso: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
+  if (!doc.general) return null;
+  return (
+    <span className="inline-flex items-center gap-0.5 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800" title="Vive en la carpeta del contratista: aplica a todas sus cuentas de cobro, no solo a esta">
+      General
     </span>
   );
 };
@@ -283,6 +295,7 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
                     {esImagen(doc.mimeType) ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
                     <span className="truncate">{doc.nombre}</span>
                   </button>
+                  <GeneralAviso doc={doc} />
                   <CedulaAviso doc={doc} />
                   <TipoChip doc={doc} />
                   {doc.error && <span className="basis-full text-[11px] text-amber-700">{doc.error}</span>}
@@ -390,6 +403,7 @@ const VisorDocumentos: React.FC<VisorProps> = ({ cuentaId, mes, documentos, file
       <div className="flex h-full max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
         <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
           <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800" title={doc.nombre}>{doc.nombre}</h3>
+          <GeneralAviso doc={doc} />
           {canEdit ? (
             <div className="w-56 text-xs">
               <ListaDesplegable
@@ -415,6 +429,7 @@ const VisorDocumentos: React.FC<VisorProps> = ({ cuentaId, mes, documentos, file
                 className={`block w-full border-b border-slate-100 px-3 py-2 text-left ${d.fileId === fileId ? 'bg-blue-50' : 'hover:bg-white'}`}>
                 <span className="block truncate text-xs! text-slate-700">{d.nombre}</span>
                 <span className={`text-[11px] ${d.tipo === SIN_IDENTIFICAR ? 'text-amber-700' : 'text-blue-700'}`}>{d.tipo ?? 'Por leer'}</span>
+                {d.general && <span className="ml-1 text-[11px] font-semibold text-indigo-700">· General</span>}
               </button>
             ))}
           </nav>
