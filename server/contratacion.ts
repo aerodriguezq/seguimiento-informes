@@ -1580,6 +1580,12 @@ async function documentosDeCuenta(
           throw new HttpError(400, 'Esa carpeta tiene subcarpetas por cuenta («Cuenta #…»), pero ninguna coincide con el número de esta cuenta.');
         }
         otrasVinculadas = distribuidas.filter((otroId) => otroId !== cuentaId);
+        // Cada cuenta hermana quedó apuntando a su propia subcarpeta, pero
+        // nadie ha listado todavía lo que hay adentro -- sin esto, se verían
+        // vinculadas pero "sin archivos" hasta que alguien entrara a cada una
+        // y le diera "Volver a revisar". El OCR de cada una lo dispara su
+        // propia pantalla al recargar (ver EVENTO_DRIVE_VINCULADO).
+        for (const otroId of otrasVinculadas) await revisarCarpeta(sql, otroId, token, email);
       }
     }
     // Al seguir leyendo (continuar) no hace falta volver a listar la carpeta.

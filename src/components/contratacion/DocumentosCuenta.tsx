@@ -147,11 +147,13 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   }, [cuentaId]);
 
   // Cuando OTRA cuenta del mismo contratista vincula la carpeta y detecta
-  // subcarpetas "Cuenta #N", esta instancia recarga la suya si le tocó.
+  // subcarpetas "Cuenta #N", esta instancia ya quedó apuntando a la suya (el
+  // servidor ya listó su contenido) pero todavía sin leer con OCR -- "continuar"
+  // retoma esa lectura sin volver a listar la carpeta.
   useEffect(() => {
     const alVincular = (e: Event) => {
       const detalle = (e as CustomEvent<{ cuentaIds: number[] }>).detail;
-      if (detalle.cuentaIds.includes(Number(cuentaId))) void cargar();
+      if (detalle.cuentaIds.includes(Number(cuentaId))) void leerRef.current({ continuar: true }, 'leyendo');
     };
     window.addEventListener(EVENTO_DRIVE_VINCULADO, alVincular);
     return () => window.removeEventListener(EVENTO_DRIVE_VINCULADO, alVincular);
