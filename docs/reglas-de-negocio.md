@@ -45,3 +45,7 @@ Mes y año deben ser campos estructurados. Evitar depender de texto libre como `
 ## RB-008 Datos inconsistentes
 
 Si fecha, mes, año o texto de mes no coinciden, el sistema debe marcar la inconsistencia para revisión y no sobrescribir silenciosamente el dato original.
+
+## RB-009 IBC de la planilla del contratista
+
+En cada cuenta de cobro, el IBC pagado en la planilla de seguridad social se compara con el que exige el contrato de prestación de servicios: base mínima del 40% de los honorarios mensuales sin IVA, nunca menor a 1 SMMLV ni mayor a 25 SMMLV, proporcional a los días cuando el contrato empieza o termina dentro del mes del período de cotización (Ley 2277 de 2022, art. 89). Si el IBC pagado es menor (más de $1.000 de diferencia), la planilla queda para corregir; si es igual o mayor, está bien, porque es una base mínima y el contratista puede cotizar por otros ingresos. Los SMMLV por año están en `server/contratacion-ibc.ts`; el de 2027 es provisional hasta que salga el decreto.

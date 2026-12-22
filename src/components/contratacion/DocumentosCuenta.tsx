@@ -8,6 +8,8 @@ import { ContratacionError, contratacionRequest } from './contratacionShared';
 import { ListaDesplegable, Opcion } from '../common/ListaDesplegable';
 import { INPUT } from './contratacionFields';
 import { EVENTO_CERTIFICADO, EVENTO_DOCUMENTOS, type CertificadoSubido, type ResumenPlanilla } from './CertificadoAportes';
+import { IbcPlanilla } from './IbcPlanilla';
+import type { RevisionIbc } from '../../../server/contratacion-ibc';
 
 export interface DocumentoCuenta {
   fileId: string;
@@ -23,7 +25,8 @@ export interface DocumentoCuenta {
   error: string;
   extracto: string;
   operadorPlanilla: string | null; // solo en la planilla y el certificado de aportes
-  alertas: string[]; // lo que hay que revisar de la planilla frente a la cuenta (período, EPS, sin pagar)
+  alertas: string[]; // lo que hay que revisar de la planilla frente a la cuenta (período, EPS, sin pagar, IBC)
+  ibc?: RevisionIbc | null; // IBC pagado frente al contrato (solo en la planilla y el certificado de aportes)
   sePuedeVer: boolean;
 }
 
@@ -31,6 +34,7 @@ interface EstadoDocumentos {
   vinculo: { url: string; nombre: string; esCarpeta: boolean; revisadaEn: string | null } | null;
   documentos: DocumentoCuenta[];
   planilla: ResumenPlanilla | null;
+  ibc?: RevisionIbc | null; // la revisión del IBC de la planilla pagada
   pendientes: number;
 }
 
@@ -254,6 +258,7 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
               ))}
             </ul>
           )}
+          <IbcPlanilla ibc={estado?.ibc ?? null} />
         </>
       )}
 
