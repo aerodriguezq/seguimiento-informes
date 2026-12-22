@@ -18,7 +18,9 @@ export const SemaforoTramite: React.FC<{ tramite: Tramite | null; prefijo?: stri
     ? `${t.nombre}: falta la fecha de ${t.desdeQue.replace(/^la /, '')}.`
     : `${t.nombre}: ${t.dias} ${t.dias === 1 ? 'día hábil' : 'días hábiles'} desde ${t.desdeQue} (${fmtDate(t.desde)}). Semáforo en ${t.color}.`;
   return (
-    <span title={detalle} className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold ${caja}`}>
+    // relative: sin él, el texto solo para lectores de pantalla se sale de la
+    // tabla y ensancha la página en el celular.
+    <span title={detalle} className={`relative inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10.5px] font-semibold ${caja}`}>
       <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${punto}`} />
       {prefijo ? `${prefijo}: ` : ''}{t.dias === null ? 'Sin fecha' : t.dias === 0 ? 'Hoy' : `${t.dias} ${t.dias === 1 ? 'día' : 'días'}`}
       <span className="sr-only">. {detalle}</span>
