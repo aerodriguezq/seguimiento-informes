@@ -1409,9 +1409,14 @@ async function vincularSubcarpetas(
     const cuenta = cuentas.find((c: any) => Number(c.numero) === sub.numero);
     if (!cuenta) continue;
     const id = Number(cuenta.id);
-    const [actual] = (await sql`SELECT drive_id FROM cuenta_cobro_drive WHERE cuenta_id = ${id}`) as any[];
-    if (actual?.drive_id === sub.id) { vinculadas.push(id); continue; }
-    if (actual) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${id}`;
+    const [actual] = (await sql`SELECT drive_id, carpeta_padre_id AS "carpetaPadreId" FROM cuenta_cobro_drive WHERE cuenta_id = ${id}`) as any[];
+    // Si ya apuntaba a esta misma subcarpeta Y ya tenía guardada esta carpeta
+    // padre, no hay nada que cambiar. Pero si solo cambió la carpeta padre
+    // (p. ej. una cuenta vinculada antes de que existiera esta columna), sí
+    // hay que actualizar -- si no, carpeta_padre_id se queda en NULL para
+    // siempre, aunque se vuelva a pegar el mismo enlace una y otra vez.
+    if (actual?.drive_id === sub.id && actual?.carpetaPadreId === carpeta.id) { vinculadas.push(id); continue; }
+    if (actual && actual.drive_id !== sub.id) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${id}`;
     await sql`
       INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por, carpeta_padre_id)
       VALUES (${id}, ${`https://drive.google.com/drive/folders/${sub.id}`}, ${sub.id}, TRUE, ${sub.name}, ${quien}, ${carpeta.id})
