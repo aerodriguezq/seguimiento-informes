@@ -1413,10 +1413,10 @@ async function vincularSubcarpetas(
     if (actual?.drive_id === sub.id) { vinculadas.push(id); continue; }
     if (actual) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${id}`;
     await sql`
-      INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por)
-      VALUES (${id}, ${`https://drive.google.com/drive/folders/${sub.id}`}, ${sub.id}, TRUE, ${sub.name}, ${quien})
+      INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por, carpeta_padre_id)
+      VALUES (${id}, ${`https://drive.google.com/drive/folders/${sub.id}`}, ${sub.id}, TRUE, ${sub.name}, ${quien}, ${carpeta.id})
       ON CONFLICT (cuenta_id) DO UPDATE SET url = EXCLUDED.url, drive_id = EXCLUDED.drive_id, es_carpeta = EXCLUDED.es_carpeta,
-        nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW()
+        nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW(), carpeta_padre_id = EXCLUDED.carpeta_padre_id
     `;
     await registrar(sql, autor, [{ cuentaId: id, accion: 'documentos', detalle: `Vinculó documentos de Drive desde la carpeta del contratista: «${sub.name}»` }]);
     vinculadas.push(id);
@@ -1437,10 +1437,10 @@ async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, em
   const [actual] = (await sql`SELECT drive_id FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
   if (actual && actual.drive_id !== archivo.id) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`;
   await sql`
-    INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por)
-    VALUES (${cuentaId}, ${rawUrl.trim()}, ${archivo.id}, ${esCarpeta(archivo)}, ${archivo.name}, ${quien})
+    INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por, carpeta_padre_id)
+    VALUES (${cuentaId}, ${rawUrl.trim()}, ${archivo.id}, ${esCarpeta(archivo)}, ${archivo.name}, ${quien}, NULL)
     ON CONFLICT (cuenta_id) DO UPDATE SET url = EXCLUDED.url, drive_id = EXCLUDED.drive_id, es_carpeta = EXCLUDED.es_carpeta,
-      nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW()
+      nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW(), carpeta_padre_id = EXCLUDED.carpeta_padre_id
   `;
   if (actual?.drive_id !== archivo.id) {
     await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `${actual ? 'Cambió el enlace de Drive a' : 'Vinculó documentos de Drive:'} «${archivo.name}»` }]);
@@ -1451,10 +1451,20 @@ async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, em
 // Pone al día la lista con lo que hay en Drive: agrega lo nuevo, marca para
 // releer lo que cambió y quita lo que ya no está.
 async function revisarCarpeta(sql: SqlClient, cuentaId: number, token: string, email: string) {
-  const [vinculo] = (await sql`SELECT drive_id, es_carpeta FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
+  const [vinculo] = (await sql`SELECT drive_id, es_carpeta, carpeta_padre_id AS "carpetaPadreId" FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
   if (!vinculo) throw new HttpError(400, 'Esta cuenta no tiene documentos de Drive vinculados.');
   const archivos: ArchivoDrive[] = await (vinculo.es_carpeta ? listarArchivos(token, vinculo.drive_id) : metadatos(token, vinculo.drive_id).then((a) => [a]))
     .catch((error) => errorDeEnlace(error, email));
+  if (vinculo.carpetaPadreId) {
+    // La carpeta del contratista (la que se pegó) suele traer también
+    // documentos sueltos, comunes a todas sus cuentas -- cédula, RUT,
+    // certificación bancaria -- que no viven dentro de ninguna subcarpeta
+    // "Cuenta #N". nivel=2 evita que listarArchivos baje a esas subcarpetas:
+    // solo trae lo que está directo en la carpeta general.
+    const sueltos = await listarArchivos(token, vinculo.carpetaPadreId, 2).catch((error) => errorDeEnlace(error, email));
+    const yaIncluidos = new Set(archivos.map((a) => a.id));
+    for (const suelto of sueltos) if (!yaIncluidos.has(suelto.id)) archivos.push(suelto);
+  }
   const existentes = new Map(((await sql`SELECT file_id, modificado FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`) as any[])
     .map((row) => [row.file_id as string, row.modificado as string]));
   for (const a of archivos) {
