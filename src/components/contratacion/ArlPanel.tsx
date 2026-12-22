@@ -27,6 +27,7 @@ interface DatosSeccion {
 }
 
 type Plantilla = { buffer: ArrayBuffer; catalogos: CatalogosArl };
+type ActividadArl = { nombre: string; riesgo: number };
 
 const CARD = 'rounded-2xl border border-white bg-white shadow-lg shadow-blue-900/5';
 const BOTON = 'inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-2.5 py-1.5 text-[11px]! font-bold! text-white hover:bg-blue-700 disabled:opacity-50';
@@ -77,8 +78,8 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
   const propios = (f: FilaArl) => f.faltantes.filter((x) => x.campo !== 'actividadEconomica' || Boolean(f.persona.actividadEconomica) || !faltaEmpresa.length);
   const listas = filas.filter((f) => propios(f).length === 0);
   const incompletas = filas.filter((f) => propios(f).length > 0);
-  const porId = new Map(contratistas.map((c) => [c.id, c]));
-  const descargadaDe = new Map((datos?.porConfirmar ?? []).map((a) => [a.contratistaId, a]));
+  const porId = new Map<string, Contratista>(contratistas.map((c) => [c.id, c]));
+  const descargadaDe = new Map<string, DatosSeccion['porConfirmar'][number]>((datos?.porConfirmar ?? []).map((a) => [a.contratistaId, a]));
 
   const grupos = CAMPOS_ARL
     .map(({ campo, label }) => ({ campo, label, filas: filas.filter((f) => propios(f).some((x) => x.campo === campo)) }))
@@ -358,7 +359,7 @@ const Resumen: React.FC<{ icon: typeof Users; label: string; value: number; hint
 const MunicipioSelect: React.FC<{ value: string; catalogos: CatalogosArl; disabled: boolean; onChange: (v: string) => void; label: string }> = ({ value, catalogos, disabled, onChange, label }) => {
   const actual = buscarMunicipio(value, catalogos.municipios).municipio;
   const [depto, setDepto] = useState(actual ? String(actual.codigoDepartamento) : '');
-  const deptos = useMemo(() => [...new Map(catalogos.municipios.map((m) => [m.codigoDepartamento, m.departamento])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'es')), [catalogos]);
+  const deptos = useMemo(() => [...new Map<number, string>(catalogos.municipios.map((m) => [m.codigoDepartamento, m.departamento])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'es')), [catalogos]);
   const municipios = catalogos.municipios.filter((m) => String(m.codigoDepartamento) === depto).sort((a, b) => a.municipio.localeCompare(b.municipio, 'es'));
   return (
     <div className="flex gap-1.5">
@@ -732,7 +733,7 @@ const RuesResultado: React.FC<{
 }> = ({ resultado, elegido, onElegir, catalogos, onUsar, onCerrar }) => {
   const [actividad, setActividad] = useState('');
   const r = resultado.registros[elegido];
-  const sugeridas = r ? [...actividadesPorCiiu(r.ciiuPrincipal, catalogos.actividades), ...actividadesPorCiiu(r.ciiuSecundario, catalogos.actividades)] : [];
+  const sugeridas = r ? [...actividadesPorCiiu<ActividadArl>(r.ciiuPrincipal, catalogos.actividades), ...actividadesPorCiiu<ActividadArl>(r.ciiuSecundario, catalogos.actividades)] : [];
   const fuente = `Datos abiertos del RUES (Confecámaras en datos.gov.co)${resultado.actualizado ? `, actualizados el ${fmtDate(resultado.actualizado)}` : ''}.`;
   if (!r) {
     return (

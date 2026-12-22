@@ -33,10 +33,11 @@ CREATE TABLE IF NOT EXISTS arl_empresas (
   actualizado_en TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Primera empresa contratante. El NIT y los códigos se llenan desde la
--- sección ARL (solo administradores); la plantilla no se descarga sin ellos.
+-- Primera empresa contratante (Centro Técnico Linda Rosas Lintec S.A.S.), con
+-- el NIT sin dígito de verificación. Los códigos se llenan desde la sección
+-- ARL (solo administradores); la plantilla no se descarga sin ellos.
 INSERT INTO arl_empresas (nombre, config)
-SELECT 'Lintec', '{"tipoDocumento":"NI","nit":"","actividadEconomica":"","actividadCentroTrabajo":"","tipoContrato":null,"naturaleza":null,"subEmpresa":"","suministraTransporte":"N","taxista":"NO"}'::jsonb
+SELECT 'Lintec', '{"tipoDocumento":"NI","nit":"901646211","actividadEconomica":"","actividadCentroTrabajo":"","tipoContrato":null,"naturaleza":null,"subEmpresa":"","suministraTransporte":"N","taxista":"NO"}'::jsonb
 WHERE NOT EXISTS (SELECT 1 FROM arl_empresas);
 
 -- Cada vez que una persona sale en una plantilla descargada queda una
