@@ -906,7 +906,7 @@ export async function handleContratacion(
       const mes = parseId(data.mes, 'El mes');
       const anio = parseId(data.anio, 'El año');
       if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
-      if (portal !== 'soi') throw new HttpError(400, 'Portal no soportado.');
+      if (!NOMBRE_PORTAL[portal]) throw new HttpError(400, 'Portal no soportado.');
       // Sin cédula o EPS en la ficha, se usan las de la planilla ya leída de
       // esta cuenta (igual que en la pantalla). El código de la EPS de la
       // planilla se usa siempre: es con lo que se busca la EPS en ACH SOI.
@@ -919,7 +919,7 @@ export async function handleContratacion(
       if (!vinculo || !vinculo.esCarpeta) {
         throw new HttpError(400, 'Esta cuenta no tiene una carpeta de Drive vinculada (pestaña Documentos) -- vincúlala antes de subir el certificado.');
       }
-      const nombreArchivo = nombreCertificado(cedula, anio, mes);
+      const nombreArchivo = nombreCertificado(portal, cedula, anio, mes);
       const subir = async (contenido: Buffer, detalle: string) => {
         const { token } = await cuentaDeGoogleConectada(sql, request);
         const subido = await guardarEnCarpeta(token, vinculo.driveId, nombreArchivo, contenido);
@@ -927,18 +927,24 @@ export async function handleContratacion(
         return ok({ nombreArchivo, enlace: subido.webViewLink, reemplazado: subido.reemplazado });
       };
 
-      // El PDF lo descargó la persona en ACH SOI (en su navegador, con el
-      // userscript soi-certificado-autofill.user.js) y la pestaña de la app
-      // lo manda aquí: ver recibirCertificado en CertificadoAportes.tsx.
+      // El PDF lo descargó la persona -- sola (ACH SOI, con el userscript
+      // soi-certificado-autofill.user.js que manda el PDF aquí, ver
+      // recibirCertificado en CertificadoAportes.tsx) o a mano (Aportes en
+      // Línea y Asopagos tienen captcha: no hay forma de automatizar la
+      // descarga, así que la persona la adjunta desde la app).
       if (data.archivoBase64 !== undefined) {
         const contenido = Buffer.from(String(data.archivoBase64), 'base64');
         if (contenido.length > MAX_CERTIFICADO) throw new HttpError(413, 'El certificado pesa más de 3 MB.');
-        if (contenido.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Lo que llegó de ACH SOI no es un PDF.');
-        return await subir(contenido, 'Subió a Drive el certificado de aportes descargado de ACH SOI');
+        if (contenido.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Eso no es un PDF.');
+        return await subir(contenido, `Subió a Drive el certificado de aportes descargado de ${NOMBRE_PORTAL[portal]}`);
       }
 
-      // Consulta desde el servidor (hoy ACH SOI la bloquea, ver
-      // contratacion-certificados.ts).
+      // Consulta desde el servidor: solo para ACH SOI (hoy la bloquea, ver
+      // contratacion-certificados.ts); los otros dos portales tienen captcha
+      // y solo se pueden adjuntar a mano (ver arriba).
+      if (portal !== 'soi') {
+        throw new HttpError(400, `${NOMBRE_PORTAL[portal]} no se puede consultar desde el servidor: descarga el PDF en el portal y adjúntalo aquí.`);
+      }
       const eps = deLaPlanilla.eps || contratista.eps;
       if (!eps && !deLaPlanilla.epsCodigo) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista) y no se pudo leer de la planilla.');
       try {
@@ -1317,7 +1323,8 @@ const TIPOS_DE_APORTES: (string | null)[] = ['Planilla de seguridad social', 'Ce
 
 const MAX_CERTIFICADO = 3 * 1024 * 1024;
 
-const nombreCertificado = (cedula: string, anio: number, mes: number) => `certificado-soi-${cedula}-${anio}-${String(mes).padStart(2, '0')}.pdf`;
+const nombreCertificado = (portal: string, cedula: string, anio: number, mes: number) => `certificado-${portal}-${cedula}-${anio}-${String(mes).padStart(2, '0')}.pdf`;
+const NOMBRE_PORTAL: Record<string, string> = { soi: 'ACH SOI', aportesenlinea: 'Aportes en Línea', asopagos: 'Asopagos' };
 
 async function datosDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<{ eps: string | null; cedula: string | null; epsCodigo: string | null }> {
   const rows = (await sql`
