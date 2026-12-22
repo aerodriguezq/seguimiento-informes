@@ -67,15 +67,18 @@ const CedulaAviso: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
     : <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500" title="El número de cédula de la persona no aparece en el texto reconocido">Sin la cédula</span>;
 };
 
+export interface VinculoDrive { url: string; nombre: string }
+
 interface DocumentosCuentaProps {
   cuentaId: string;
   mes: string;
   canEdit: boolean;
+  onVinculoChange?: (vinculo: VinculoDrive | null) => void; // para mostrar un acceso directo arriba en la tarjeta de la cuenta
 }
 
 // Documentos de Google Drive de una cuenta de cobro: se vincula una carpeta
 // (o un archivo), Google los lee con OCR y la app identifica cada uno.
-export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, mes, canEdit }) => {
+export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, mes, canEdit, onVinculoChange }) => {
   const [estado, setEstado] = useState<EstadoDocumentos | null>(null);
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState<'' | 'vinculando' | 'leyendo' | 'desvinculando'>('');
@@ -102,6 +105,11 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   useEffect(() => {
     if (estado) window.dispatchEvent(new CustomEvent(EVENTO_DOCUMENTOS, { detail: { cuentaId, planilla: estado.planilla ?? null } }));
   }, [estado, cuentaId]);
+
+  // Para el acceso directo a la carpeta arriba en la tarjeta de la cuenta.
+  useEffect(() => {
+    if (estado) onVinculoChange?.(estado.vinculo ? { url: estado.vinculo.url, nombre: estado.vinculo.nombre } : null);
+  }, [estado, onVinculoChange]);
 
 
   // Cada llamada lee hasta donde le alcanza el tiempo; se sigue mientras

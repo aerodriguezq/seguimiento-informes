@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, FolderOpen, Pencil, Trash2 } from 'lucide-react';
 import {
   CampoCuenta, CAMPO_CUENTA_LABEL, Contratista, CuentaCobro, ESTADOS_CUENTA, ESTADOS_DE_DEVOLUCION, FechaCuenta,
   cambioDeEstado, camposFaltantes, camposRequeridos, fmtDate, fmtMoney, fmtPeriodo, fullName,
 } from './contratacionShared';
 import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { DateInput, Field, INPUT } from './contratacionFields';
-import { DocumentosCuenta } from './DocumentosCuenta';
+import { DocumentosCuenta, VinculoDrive } from './DocumentosCuenta';
 import { BitacoraCuenta } from './BitacoraCuenta';
 import { DevolucionesCuenta } from './DevolucionesCuenta';
 import { ObservacionesCuenta } from './ObservacionesCuenta';
@@ -133,6 +133,19 @@ const DatosCuenta: React.FC<{ contratista: Contratista; titulo: React.ReactNode;
   </div>
 );
 
+// Acceso directo a la carpeta de Drive vinculada a la cuenta, arriba en la
+// tarjeta -- para ver de un vistazo cuál carpeta quedó vinculada (útil sobre
+// todo cuando quedó vinculada sola, al detectar subcarpetas "Cuenta #N").
+const AccesoDrive: React.FC<{ vinculo: VinculoDrive | null; mes: string }> = ({ vinculo, mes }) => {
+  if (!vinculo) return null;
+  return (
+    <a href={vinculo.url} target="_blank" rel="noreferrer" title={`Abrir en Drive: ${vinculo.nombre || 'carpeta vinculada'}`}
+      aria-label={`Abrir en Drive la carpeta de la cuenta de ${mes}`} className="text-slate-400 hover:text-blue-600">
+      <FolderOpen className="h-4 w-4" />
+    </a>
+  );
+};
+
 const RECUADRO = 'border border-[#1e90ff] bg-white p-4';
 
 interface CuentaTimelineProps {
@@ -157,6 +170,7 @@ const periodoDe = (periodo: string) => ({ periodoMes: Number(periodo.slice(5, 7)
 // Lectura: cada paso de la cuenta, qué fecha tiene y qué le falta.
 export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cuenta, canEdit, canDelete, defaultOpen, onEdit, onDelete, onChanged }) => {
   const [isOpen, setIsOpen] = useState(defaultOpen);
+  const [vinculoDrive, setVinculoDrive] = useState<VinculoDrive | null>(null);
   const faltan = camposFaltantes(cuenta);
   const pasos = numerarPasos(PASOS.filter((paso) => !paso.opcional || tuvoDevolucion(cuenta)), cuenta.devoluciones.length);
   const mes = fmtPeriodo(cuenta.periodo);
@@ -166,10 +180,15 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
       {isOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />} Cuenta No. {cuenta.numero} · {mes}
     </button>
   );
-  const acciones = canEdit && (
+  const acciones = (
     <>
-      <button type="button" onClick={() => onEdit({}, '')} aria-label={`Editar cuenta de ${mes}`} title="Editar" className="text-slate-400 hover:text-blue-600"><Pencil className="h-4 w-4" /></button>
-      {canDelete && <button type="button" onClick={onDelete} aria-label={`Eliminar cuenta de ${mes}`} title="Eliminar" className="text-slate-400 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>}
+      <AccesoDrive vinculo={vinculoDrive} mes={mes} />
+      {canEdit && (
+        <>
+          <button type="button" onClick={() => onEdit({}, '')} aria-label={`Editar cuenta de ${mes}`} title="Editar" className="text-slate-400 hover:text-blue-600"><Pencil className="h-4 w-4" /></button>
+          {canDelete && <button type="button" onClick={onDelete} aria-label={`Eliminar cuenta de ${mes}`} title="Eliminar" className="text-slate-400 hover:text-rose-600"><Trash2 className="h-4 w-4" /></button>}
+        </>
+      )}
     </>
   );
 
@@ -194,7 +213,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
           onPaso={canEdit ? (paso, avanza) => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado, paso.fecha) as Partial<CuentaForm>) : {}, paso.fecha ?? '') : undefined} />
       </div>
       <DevolucionesCuenta cuenta={cuenta} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
-      <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
+      <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} onVinculoChange={setVinculoDrive} />
       <ObservacionesCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
       <CertificadoAportes contratistaId={contratista.id} cuentaId={cuenta.id} cedula={contratista.cedula} eps={contratista.eps} fechaExpedicionCedula={contratista.fechaExpedicionCedula} mes={mes} {...periodoDe(cuenta.periodo)} canUsar={canEdit} />
       <BitacoraCuenta cuentaId={cuenta.id} mes={mes} version={versionDe(cuenta)} />
@@ -222,6 +241,7 @@ const CAMPOS_DEVOLUCION = ['fechaDevolucion', 'motivoDevolucion', 'fechaRecepcio
 // editan aquí: van en su sección, debajo, una por una.
 export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardada, canDelete = false, onChanged, numero, initial, foco, isSaving, onTouched, onCancel, onSave }) => {
   const [form, setForm] = useState<CuentaForm>(initial);
+  const [vinculoDrive, setVinculoDrive] = useState<VinculoDrive | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const articuloRef = useRef<HTMLElement>(null);
   const set = (key: keyof CuentaForm) => (value: string) => setForm((prev) => ({ ...prev, [key]: value }));
@@ -272,7 +292,8 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardad
 
   return (
     <article ref={articuloRef} className={`${RECUADRO} text-xs`} aria-label={`Cuenta de ${mes}`}>
-      <DatosCuenta contratista={contratista} datos={form} titulo={numero === null ? 'Cuenta nueva' : `Cuenta No. ${numero}${form.periodo ? ` · ${fmtPeriodo(form.periodo)}` : ''}`} />
+      <DatosCuenta contratista={contratista} datos={form} titulo={numero === null ? 'Cuenta nueva' : `Cuenta No. ${numero}${form.periodo ? ` · ${fmtPeriodo(form.periodo)}` : ''}`}
+        acciones={guardada && <AccesoDrive vinculo={vinculoDrive} mes={mes} />} />
       <div className="my-4">
         <LineaPasos datos={form} faltan={faltan} pasos={pasos} mes={mes} onPaso={isSaving ? undefined : irAPaso} />
       </div>
@@ -306,7 +327,7 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardad
       </form>
       {guardada && (
         <>
-          <DocumentosCuenta cuentaId={guardada.id} mes={mes} canEdit={!isSaving} />
+          <DocumentosCuenta cuentaId={guardada.id} mes={mes} canEdit={!isSaving} onVinculoChange={setVinculoDrive} />
           <ObservacionesCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} canEdit={!isSaving} canDelete={canDelete && !isSaving} onChanged={onChanged ?? (async () => {})} />
           <CertificadoAportes contratistaId={contratista.id} cuentaId={guardada.id} cedula={contratista.cedula} eps={contratista.eps} fechaExpedicionCedula={contratista.fechaExpedicionCedula} mes={mes} {...periodoDe(guardada.periodo)} canUsar={!isSaving} />
           <BitacoraCuenta cuentaId={guardada.id} mes={mes} version={versionDe(guardada)} />
