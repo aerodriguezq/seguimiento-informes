@@ -206,7 +206,8 @@ function parseCuenta(data: any) {
     fechaDevolucion: parseDate(data?.fechaDevolucion, 'Devolución'),
     motivoDevolucion: text(data?.motivoDevolucion),
     fechaRecepcionCorregida: parseDate(data?.fechaRecepcionCorregida, 'Recepción de la cuenta corregida'),
-    fechaAprobacion: parseDate(data?.fechaAprobacion, 'Aprobación'),
+    fechaAprobacionEjecucion: parseDate(data?.fechaAprobacionEjecucion, 'Aprobación del área de ejecución'),
+    fechaAprobacionJuridica: parseDate(data?.fechaAprobacionJuridica, 'Aprobación del área jurídica'),
     fechaEnvioPago: parseDate(data?.fechaEnvioPago, 'Envío a pago'),
     observaciones: text(data?.observaciones),
   };
@@ -252,7 +253,8 @@ const fetchCuentas = (sql: SqlClient, projectId: number, id: number | null = nul
     TO_CHAR(cc.fecha_devolucion, 'YYYY-MM-DD') AS "fechaDevolucion",
     cc.motivo_devolucion AS "motivoDevolucion",
     TO_CHAR(cc.fecha_recepcion_corregida, 'YYYY-MM-DD') AS "fechaRecepcionCorregida",
-    TO_CHAR(cc.fecha_aprobacion, 'YYYY-MM-DD') AS "fechaAprobacion",
+    TO_CHAR(cc.fecha_aprobacion_ejecucion, 'YYYY-MM-DD') AS "fechaAprobacionEjecucion",
+    TO_CHAR(cc.fecha_aprobacion_juridica, 'YYYY-MM-DD') AS "fechaAprobacionJuridica",
     TO_CHAR(cc.fecha_envio_pago, 'YYYY-MM-DD') AS "fechaEnvioPago",
     cc.observaciones
   FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id
@@ -416,10 +418,10 @@ export async function handleContratacion(
         const c = parseCuentaCompleta(data);
         const [row] = (await sql`
           INSERT INTO cuentas_cobro (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
-            fecha_recepcion_corregida, fecha_aprobacion, fecha_envio_pago, observaciones)
+            fecha_recepcion_corregida, fecha_aprobacion_ejecucion, fecha_aprobacion_juridica, fecha_envio_pago, observaciones)
           SELECT ${contratistaId}::bigint, COALESCE(MAX(numero), 0) + 1, ${periodo}::date, ${c.estado}, ${c.fechaRecepcion}::date,
-            ${c.fechaDevolucion}::date, ${c.motivoDevolucion}, ${c.fechaRecepcionCorregida}::date, ${c.fechaAprobacion}::date,
-            ${c.fechaEnvioPago}::date, ${c.observaciones}
+            ${c.fechaDevolucion}::date, ${c.motivoDevolucion}, ${c.fechaRecepcionCorregida}::date, ${c.fechaAprobacionEjecucion}::date,
+            ${c.fechaAprobacionJuridica}::date, ${c.fechaEnvioPago}::date, ${c.observaciones}
           FROM cuentas_cobro WHERE contratista_id = ${contratistaId}::bigint
           RETURNING cuenta_id AS id
         `) as any[];
@@ -461,7 +463,8 @@ export async function handleContratacion(
         await sql`
           UPDATE cuentas_cobro SET periodo = ${periodo}::date, estado = ${c.estado}, fecha_recepcion = ${c.fechaRecepcion}::date,
             fecha_devolucion = ${c.fechaDevolucion}::date, motivo_devolucion = ${c.motivoDevolucion},
-            fecha_recepcion_corregida = ${c.fechaRecepcionCorregida}::date, fecha_aprobacion = ${c.fechaAprobacion}::date,
+            fecha_recepcion_corregida = ${c.fechaRecepcionCorregida}::date, fecha_aprobacion_ejecucion = ${c.fechaAprobacionEjecucion}::date,
+            fecha_aprobacion_juridica = ${c.fechaAprobacionJuridica}::date,
             fecha_envio_pago = ${c.fechaEnvioPago}::date, observaciones = ${c.observaciones}, updated_at = NOW()
           WHERE cuenta_id = ${id}
         `;
@@ -1011,11 +1014,11 @@ export async function handleContratacion(
             WHERE jsonb_typeof(src.cuenta) = 'object'
           )
           INSERT INTO cuentas_cobro AS cc (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
-            fecha_recepcion_corregida, fecha_aprobacion, fecha_envio_pago, observaciones)
+            fecha_recepcion_corregida, fecha_aprobacion_ejecucion, fecha_aprobacion_juridica, fecha_envio_pago, observaciones)
           SELECT d.contratista_id, COALESCE((SELECT MAX(p.numero) FROM cuentas_cobro p WHERE p.contratista_id = d.contratista_id), 0) + 1,
             ${periodo}::date, d.cuenta->>'estado', (d.cuenta->>'fechaRecepcion')::date, (d.cuenta->>'fechaDevolucion')::date,
-            d.cuenta->>'motivoDevolucion', (d.cuenta->>'fechaRecepcionCorregida')::date, (d.cuenta->>'fechaAprobacion')::date,
-            (d.cuenta->>'fechaEnvioPago')::date, d.cuenta->>'observaciones'
+            d.cuenta->>'motivoDevolucion', (d.cuenta->>'fechaRecepcionCorregida')::date, (d.cuenta->>'fechaAprobacionEjecucion')::date,
+            (d.cuenta->>'fechaAprobacionJuridica')::date, (d.cuenta->>'fechaEnvioPago')::date, d.cuenta->>'observaciones'
           FROM destino d
           ON CONFLICT (contratista_id, periodo) DO UPDATE SET
             estado = CASE WHEN cc.estado = 'Pendiente por radicar' THEN EXCLUDED.estado ELSE cc.estado END,
@@ -1023,7 +1026,8 @@ export async function handleContratacion(
             fecha_devolucion = COALESCE(cc.fecha_devolucion, EXCLUDED.fecha_devolucion),
             motivo_devolucion = CASE WHEN cc.motivo_devolucion = '' THEN EXCLUDED.motivo_devolucion ELSE cc.motivo_devolucion END,
             fecha_recepcion_corregida = COALESCE(cc.fecha_recepcion_corregida, EXCLUDED.fecha_recepcion_corregida),
-            fecha_aprobacion = COALESCE(cc.fecha_aprobacion, EXCLUDED.fecha_aprobacion),
+            fecha_aprobacion_ejecucion = COALESCE(cc.fecha_aprobacion_ejecucion, EXCLUDED.fecha_aprobacion_ejecucion),
+            fecha_aprobacion_juridica = COALESCE(cc.fecha_aprobacion_juridica, EXCLUDED.fecha_aprobacion_juridica),
             fecha_envio_pago = COALESCE(cc.fecha_envio_pago, EXCLUDED.fecha_envio_pago),
             observaciones = CASE WHEN cc.observaciones = '' THEN EXCLUDED.observaciones ELSE cc.observaciones END,
             updated_at = NOW()
@@ -1594,7 +1598,8 @@ async function documentosDeCuenta(
 // Datos de la cuenta que se registran campo por campo. Las observaciones van
 // aparte: cada una queda en la lista con su autor y fecha.
 const CAMPOS_HISTORIAL = [
-  'periodo', 'estado', 'fechaRecepcion', 'fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida', 'fechaAprobacion', 'fechaEnvioPago',
+  'periodo', 'estado', 'fechaRecepcion', 'fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida',
+  'fechaAprobacionEjecucion', 'fechaAprobacionJuridica', 'fechaEnvioPago',
 ] as const;
 
 interface Cambio { campo: string; antes: string | null; despues: string | null }

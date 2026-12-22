@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Pencil, Trash2 } from 'lucide-react';
 import {
-  CampoCuenta, CAMPO_CUENTA_LABEL, Contratista, CuentaCobro, ESTADOS_CUENTA, ESTADOS_DE_DEVOLUCION,
+  CampoCuenta, CAMPO_CUENTA_LABEL, Contratista, CuentaCobro, ESTADOS_CUENTA, ESTADOS_DE_DEVOLUCION, FechaCuenta,
   cambioDeEstado, camposFaltantes, camposRequeridos, fmtDate, fmtMoney, fmtPeriodo, fullName,
 } from './contratacionShared';
 import { ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
@@ -14,14 +14,14 @@ import { CertificadoAportes } from './CertificadoAportes';
 
 export const EMPTY_CUENTA = {
   periodo: '', estado: 'Pendiente por radicar', fechaRecepcion: '', fechaDevolucion: '', motivoDevolucion: '',
-  fechaRecepcionCorregida: '', fechaAprobacion: '', fechaEnvioPago: '', observaciones: '',
+  fechaRecepcionCorregida: '', fechaAprobacionEjecucion: '', fechaAprobacionJuridica: '', fechaEnvioPago: '', observaciones: '',
 };
 export type CuentaForm = typeof EMPTY_CUENTA;
 
 interface Paso {
   estado: string; // estado de la cuenta al llegar a este paso
   titulo: string;
-  fecha?: CampoCuenta;
+  fecha?: FechaCuenta;
   opcional?: boolean; // devolución y corrección: solo cuando aplican
 }
 
@@ -30,7 +30,8 @@ const PASOS: Paso[] = [
   { estado: 'En revisión', titulo: 'En revisión' },
   { estado: 'Devuelta con observaciones', titulo: 'Devolución con observaciones', fecha: 'fechaDevolucion', opcional: true },
   { estado: 'Corregida / recibida de nuevo', titulo: 'Recepción de la cuenta corregida', fecha: 'fechaRecepcionCorregida', opcional: true },
-  { estado: 'Aprobada', titulo: 'Aprobación', fecha: 'fechaAprobacion' },
+  { estado: 'Aprobada', titulo: 'Aprobación área de ejecución', fecha: 'fechaAprobacionEjecucion' },
+  { estado: 'Aprobada', titulo: 'Aprobación área jurídica', fecha: 'fechaAprobacionJuridica' },
   { estado: 'Enviada a pago', titulo: 'Envío a pago', fecha: 'fechaEnvioPago' },
   { estado: 'Pagada', titulo: 'Pagada' },
 ];
@@ -51,9 +52,15 @@ const tuvoDevolucion = (c: Datos) => Boolean(c.fechaDevolucion || c.motivoDevolu
 
 type Situacion = 'hecho' | 'actual' | 'falta' | 'pendiente';
 
+// Ejecución y jurídica no son obligatorias para guardar "Aprobada" (cada una
+// llega en su momento), pero mientras falte una, su paso se señala en ámbar
+// -- aunque camposFaltantes ya no la traiga entre lo obligatorio.
+const CAMPOS_APROBACION: FechaCuenta[] = ['fechaAprobacionEjecucion', 'fechaAprobacionJuridica'];
+
 function situacionDe(paso: Paso, c: Datos, faltan: CampoCuenta[]): Situacion {
   const campos: CampoCuenta[] = paso.estado === 'Devuelta con observaciones' ? ['fechaDevolucion', 'motivoDevolucion'] : paso.fecha ? [paso.fecha] : [];
-  if (campos.some((campo) => faltan.includes(campo))) return 'falta';
+  const faltaAprobacion = paso.fecha && CAMPOS_APROBACION.includes(paso.fecha) && orden(c.estado) >= orden('Aprobada') && !c[paso.fecha];
+  if (campos.some((campo) => faltan.includes(campo)) || faltaAprobacion) return 'falta';
   if (c.estado === paso.estado) return 'actual';
   if (paso.fecha && c[paso.fecha]) return 'hecho';
   return !paso.opcional && orden(c.estado) > orden(paso.estado) ? 'hecho' : 'pendiente';
@@ -99,7 +106,7 @@ const LineaPasos: React.FC<LineaPasosProps> = ({ datos, faltan, pasos, mes, onPa
         </>
       );
       return (
-        <li key={paso.estado} data-paso={paso.estado} data-situacion={situacion} aria-current={situacion === 'actual' ? 'step' : undefined} className="relative min-w-24 flex-1">
+        <li key={paso.fecha ?? paso.estado} data-paso={paso.estado} data-situacion={situacion} aria-current={situacion === 'actual' ? 'step' : undefined} className="relative min-w-24 flex-1">
           {i > 0 && <span aria-hidden="true" className={`absolute right-1/2 top-[19px] h-1.5 w-full ${situacion === 'pendiente' ? 'bg-[#808080]' : 'bg-[#1e90ff]'}`} />}
           {onPaso && accion ? (
             <button type="button" onClick={() => onPaso(paso, avanza)} aria-label={`${accion} ${paso.titulo} de ${mes}`} className="group relative flex w-full cursor-pointer flex-col items-center px-1.5 text-center">{contenido}</button>
@@ -140,7 +147,7 @@ interface CuentaTimelineProps {
 }
 
 // Lo que cambia al guardar la cuenta: recarga el historial.
-const versionDe = (c: CuentaCobro) => [c.periodo, c.estado, c.fechaRecepcion, c.fechaDevolucion, c.motivoDevolucion, c.fechaRecepcionCorregida, c.fechaAprobacion, c.fechaEnvioPago, c.devoluciones.length].join('|');
+const versionDe = (c: CuentaCobro) => [c.periodo, c.estado, c.fechaRecepcion, c.fechaDevolucion, c.motivoDevolucion, c.fechaRecepcionCorregida, c.fechaAprobacionEjecucion, c.fechaAprobacionJuridica, c.fechaEnvioPago, c.devoluciones.length].join('|');
 
 // "2026-12" → { periodoMes: 12, periodoAnio: 2026 }, para la consulta del
 // certificado -- nombres distintos de "mes" (la prop de la etiqueta en
@@ -184,7 +191,7 @@ export const CuentaTimeline: React.FC<CuentaTimelineProps> = ({ contratista, cue
       )}
       <div className="mt-4">
         <LineaPasos datos={cuenta} faltan={faltan} pasos={pasos} mes={mes}
-          onPaso={canEdit ? (paso, avanza) => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado) as Partial<CuentaForm>) : {}, paso.fecha ?? '') : undefined} />
+          onPaso={canEdit ? (paso, avanza) => onEdit(avanza ? (cambioDeEstado(cuenta, paso.estado, paso.fecha) as Partial<CuentaForm>) : {}, paso.fecha ?? '') : undefined} />
       </div>
       <DevolucionesCuenta cuenta={cuenta} mes={mes} canEdit={canEdit} canDelete={canDelete && canEdit} onChanged={onChanged} />
       <DocumentosCuenta cuentaId={cuenta.id} mes={mes} canEdit={canEdit} />
@@ -251,7 +258,7 @@ export const CuentaEditor: React.FC<CuentaEditorProps> = ({ contratista, guardad
   const irAPaso = (paso: Paso, avanza: boolean) => {
     if (avanza) {
       onTouched();
-      setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, paso.estado) as Partial<CuentaForm>) }));
+      setForm((prev) => ({ ...prev, ...(cambioDeEstado(prev, paso.estado, paso.fecha) as Partial<CuentaForm>) }));
     }
     if (paso.fecha) articuloRef.current?.querySelector<HTMLInputElement>(`[name="${paso.fecha}"]`)?.focus();
   };

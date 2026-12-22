@@ -21,7 +21,8 @@ export interface CuentaCobro {
   fechaDevolucion: string | null;
   motivoDevolucion: string;
   fechaRecepcionCorregida: string | null;
-  fechaAprobacion: string | null;
+  fechaAprobacionEjecucion: string | null;
+  fechaAprobacionJuridica: string | null;
   fechaEnvioPago: string | null;
   observaciones: string;
   devoluciones: Devolucion[]; // de la primera a la última
@@ -84,14 +85,17 @@ export const DOCUMENTOS_STYLE: Record<string, string> = {
   'Pendiente': 'bg-amber-50 text-amber-800 border-amber-200',
 };
 
-type FechaCuenta = 'fechaRecepcion' | 'fechaDevolucion' | 'fechaRecepcionCorregida' | 'fechaAprobacion' | 'fechaEnvioPago';
+export type FechaCuenta = 'fechaRecepcion' | 'fechaDevolucion' | 'fechaRecepcionCorregida' | 'fechaAprobacionEjecucion' | 'fechaAprobacionJuridica' | 'fechaEnvioPago';
 
-const FECHA_POR_ESTADO: Record<string, FechaCuenta> = {
-  'Recibida': 'fechaRecepcion',
-  'Devuelta con observaciones': 'fechaDevolucion',
-  'Corregida / recibida de nuevo': 'fechaRecepcionCorregida',
-  'Aprobada': 'fechaAprobacion',
-  'Enviada a pago': 'fechaEnvioPago',
+// "Aprobada" tiene dos campos (área de ejecución y área jurídica): al elegir
+// el estado directamente (sin pasar por un paso puntual de la línea de
+// tiempo) se proponen los dos de una vez.
+const FECHA_POR_ESTADO: Record<string, FechaCuenta[]> = {
+  'Recibida': ['fechaRecepcion'],
+  'Devuelta con observaciones': ['fechaDevolucion'],
+  'Corregida / recibida de nuevo': ['fechaRecepcionCorregida'],
+  'Aprobada': ['fechaAprobacionEjecucion', 'fechaAprobacionJuridica'],
+  'Enviada a pago': ['fechaEnvioPago'],
 };
 
 export function todayIso(): string {
@@ -100,9 +104,14 @@ export function todayIso(): string {
 
 // Al cambiar de estado se propone la fecha de hoy en la columna que
 // corresponde, solo si estaba vacía -- nunca pisa una fecha ya registrada.
-export function cambioDeEstado(cuenta: { [K in FechaCuenta]: string | null }, estado: string): Partial<CuentaCobro> {
-  const campo = FECHA_POR_ESTADO[estado];
-  return campo && !cuenta[campo] ? { estado, [campo]: todayIso() } : { estado };
+// `campo` fija cuál de los campos del estado se propone (p. ej. el paso de
+// la línea de tiempo en el que se dio clic); sin él se proponen todos los
+// del estado (p. ej. al elegirlo desde la lista desplegable).
+export function cambioDeEstado(cuenta: { [K in FechaCuenta]: string | null }, estado: string, campo?: FechaCuenta): Partial<CuentaCobro> {
+  const campos = campo ? [campo] : FECHA_POR_ESTADO[estado] ?? [];
+  const cambios: Partial<Record<FechaCuenta, string>> = {};
+  for (const c of campos) if (!cuenta[c]) cambios[c] = todayIso();
+  return { estado, ...cambios };
 }
 
 // Los pone la sección Devoluciones, no el selector de estado.

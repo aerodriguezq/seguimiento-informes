@@ -425,7 +425,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                   ) : (
                     <>
                       <th className={TH}>Cuenta</th><th className={TH}>Estado</th><th className={TH}>Recepción</th><th className={TH}>Devolución</th><th className={TH}>Motivo devolución</th>
-                      <th className={TH}>Corregida</th><th className={TH}>Aprobación</th><th className={TH}>Envío a pago</th><th className={TH}>Devoluciones</th>
+                      <th className={TH}>Corregida</th><th className={TH}>Aprob. ejecución</th><th className={TH}>Aprob. jurídica</th><th className={TH}>Envío a pago</th><th className={TH}>Devoluciones</th>
                     </>
                   )}
                 </tr>
@@ -485,12 +485,13 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           <td className={TD}>{fmtDate(cuenta.fechaDevolucion)}</td>
                           <td className={TD}><Clamp text={cuenta.motivoDevolucion} /></td>
                           <td className={TD}>{fmtDate(cuenta.fechaRecepcionCorregida)}</td>
-                          <td className={TD}>{fmtDate(cuenta.fechaAprobacion)}</td>
+                          <td className={TD}>{fmtDate(cuenta.fechaAprobacionEjecucion)}</td>
+                          <td className={TD}>{fmtDate(cuenta.fechaAprobacionJuridica)}</td>
                           <td className={TD}>{fmtDate(cuenta.fechaEnvioPago)}</td>
                           <td className={TD}><ResumenDevoluciones devoluciones={cuenta.devoluciones} /></td>
                         </>
                       ) : (
-                        <td className={`${TD} text-slate-400`} colSpan={9}>
+                        <td className={`${TD} text-slate-400`} colSpan={10}>
                           {SIN_CUENTA}{periodo ? ` en ${fmtPeriodo(periodo)}` : ''}
                           {editable && <button type="button" onClick={() => setDrawer({ id: c.id, cuenta: { id: null, form: { periodo: periodo || todayIso().slice(0, 7) } } })} className="ml-2 text-xs! font-semibold! text-blue-700 hover:underline">Agregar</button>}
                         </td>
