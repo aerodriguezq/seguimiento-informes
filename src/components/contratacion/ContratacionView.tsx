@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
-  Info, Pencil, Plus, Scale, Search, Trash2, Upload, User, Users, X, type LucideIcon,
+  Info, Pencil, Plus, Scale, Search, ShieldCheck, Trash2, Upload, User, Users, X, type LucideIcon,
 } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
@@ -13,6 +13,7 @@ import { exportarExcel } from './contratacionExcel';
 import { ContratistaDrawer, CuentaDraft, FichaTab } from './ContratistaDrawer';
 import { avanceChecklist, cuentasPrevistas } from './ChecklistContratista';
 import { ImportContratacionModal } from './ImportContratacionModal';
+import { ArlPanel } from './ArlPanel';
 import { ListaDesplegable, Opcion, aOpciones } from '../common/ListaDesplegable';
 import { Dropdown, MENU_ITEM, Pendiente, PendientesBell, Seccion } from './ContratacionShell';
 
@@ -42,15 +43,16 @@ const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Cont
   { key: 'documentos', label: 'Documentos incompletos', seccion: 'personal', test: (c) => c.documentosCompletos !== 'Sí' },
   { key: 'contrato', label: 'En jurídica, sin contrato recibido', seccion: 'personal', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato) },
   { key: 'cedula', label: 'Personas sin cédula', seccion: 'personal', test: (c) => !c.cedula },
-  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'personal', test: (c) => !c.checklist?.arl },
+  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'arl', test: (c) => !c.checklist?.arl },
   { key: 'checklist', label: 'Checklist incompleto', seccion: 'personal', test: (c) => avanceChecklist(c) < CHECKLIST_CONTRATISTA.length },
 ];
 
 export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado, onLoaded, topBar, seccion, onSeccion }) => {
-  const { canEdit, user } = useAuth();
+  const { canEdit, canView, user } = useAuth();
   const editable = canEdit('contratacion');
   const canDelete = editable && user.isAdmin;
   const enCuentas = seccion === 'cuentas';
+  const enArl = seccion === 'arl';
   const projectId = currentProject?.id ?? '';
   const isEnabled = Boolean(enabledProjectIds?.includes(projectId));
 
@@ -287,10 +289,10 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     <div id="view-contratacion" className="mx-auto max-w-[110rem] space-y-3.5">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
         <div className="flex items-center gap-4">
-          <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-blue-200/80 text-blue-600">{enCuentas ? <CircleDollarSign className="h-10 w-10" /> : <Handshake className="h-11 w-11" />}</div>
+          <div className="flex h-16 w-20 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-100 to-blue-200/80 text-blue-600">{enArl ? <ShieldCheck className="h-10 w-10" /> : enCuentas ? <CircleDollarSign className="h-10 w-10" /> : <Handshake className="h-11 w-11" />}</div>
           <div>
-            <h2 className="text-3xl font-extrabold tracking-tight text-[#0b1a3a]">{enCuentas ? 'Cuentas de cobro' : 'Personal'}</h2>
-            <p className="mt-0.5 text-sm text-slate-600">{enCuentas ? 'Cuentas de cobro del personal de' : 'Personal contratado de'} {currentProject?.name}.</p>
+            <h2 className="text-3xl font-extrabold tracking-tight text-[#0b1a3a]">{enArl ? 'ARL' : enCuentas ? 'Cuentas de cobro' : 'Personal'}</h2>
+            <p className="mt-0.5 text-sm text-slate-600">{enArl ? 'Afiliación a la ARL del personal de' : enCuentas ? 'Cuentas de cobro del personal de' : 'Personal contratado de'} {currentProject?.name}.</p>
           </div>
         </div>
         <div className="ml-auto flex min-w-0 flex-col items-end gap-2">
@@ -310,7 +312,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
             {editable && enCuentas && (
               <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={total === 0} className={secondary}><CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas del mes</button>
             )}
-            {editable && !enCuentas && (
+            {editable && seccion === 'personal' && (
               <>
                 <button type="button" onClick={() => setIsImportOpen(true)} className={secondary}><Download className="h-4 w-4 text-blue-600" /> Importar</button>
                 <button type="button" onClick={() => setDrawer({ id: null })} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-[#0b6bff] px-4 py-2 text-[13px]! font-bold! text-white shadow-md shadow-blue-600/25 hover:from-blue-700 hover:to-blue-600"><Plus className="h-4 w-4" /> Nuevo contratista</button>
@@ -334,6 +336,18 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
       {error && <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700" role="alert">{error}</p>}
       {notice && <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800" role="status">{notice}</p>}
 
+      {enArl ? (contratistas !== null && (
+        <ArlPanel
+          contratistas={all}
+          projectId={projectId}
+          projectName={currentProject?.name ?? 'proyecto'}
+          puedeVer={canView('arl')}
+          puedeLlenar={canEdit('arl')}
+          puedeDescargar={canEdit('arl_afiliacion')}
+          esAdmin={user.isAdmin}
+          onChanged={load}
+        />
+      )) : <>
       {contratistas !== null && (
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
           {enCuentas ? (
@@ -503,6 +517,8 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           </div>
         )}
       </div>
+
+      </>}
 
       {drawer && (drawer.id === null || drawerContratista) && (
         <ContratistaDrawer

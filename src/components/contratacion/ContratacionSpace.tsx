@@ -25,8 +25,9 @@ export const ContratacionSpace: React.FC<ContratacionSpaceProps> = ({ projects, 
   const { user } = useAuth();
   // La sección va en la URL: recargar o volver atrás la conserva.
   const [params, setParams] = useSearchParams();
-  const seccion: Seccion = params.get('seccion') === 'cuentas' ? 'cuentas' : 'personal';
-  const setSeccion = (next: Seccion) => { if (next !== seccion) setParams(next === 'cuentas' ? { seccion: 'cuentas' } : {}); };
+  const enUrl = params.get('seccion');
+  const seccion: Seccion = enUrl === 'cuentas' || enUrl === 'arl' ? enUrl : 'personal';
+  const setSeccion = (next: Seccion) => { if (next !== seccion) setParams(next === 'personal' ? {} : { seccion: next }); };
   const [estado, setEstado] = useState<EstadoSistema>({ ok: true, at: null });
   const onLoaded = useCallback((ok: boolean) => setEstado((prev) => ({ ok, at: ok ? new Date() : prev.at })), []);
   // Vuelta de Google tras dar permiso para leer la hoja: se retoma la

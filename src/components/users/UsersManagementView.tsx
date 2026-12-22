@@ -74,6 +74,8 @@ const MODULES: { key: PermissionModule; label: string; defaultLevel: PermissionL
   { key: 'drive_links', label: 'Fuentes Drive', defaultLevel: 'edit' },
   { key: 'file_cleaner', label: 'Limpieza de Archivos', defaultLevel: 'none' },
   { key: 'contratacion', label: 'Contratación', defaultLevel: 'none' },
+  { key: 'arl', label: 'ARL: ver pendientes (ver) y llenar datos (editar)', defaultLevel: 'none' },
+  { key: 'arl_afiliacion', label: 'ARL: descargar plantilla y confirmar afiliaciones (editar)', defaultLevel: 'none' },
   { key: 'geocampo', label: 'Geo Campo', defaultLevel: 'none' },
 ];
 
@@ -98,7 +100,7 @@ const PERMISSION_CARDS: PermissionCard[] = [
   },
   {
     id: 'contratacion', label: 'Contratación', icon: UserCheck, iconBg: 'bg-amber-50', iconText: 'text-amber-700',
-    description: 'Personal contratado y cuentas de cobro por proyecto.', modules: ['contratacion'],
+    description: 'Personal contratado, cuentas de cobro y afiliación a la ARL por proyecto.', modules: ['contratacion', 'arl', 'arl_afiliacion'],
   },
   {
     id: 'ajustes', label: 'Ajustes', icon: Settings, iconBg: 'bg-indigo-50', iconText: 'text-indigo-700',

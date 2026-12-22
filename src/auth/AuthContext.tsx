@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { Clock, LogIn, ShieldAlert, ShieldCheck } from 'lucide-react';
 
-export type PermissionModule = 'dashboard' | 'reports' | 'projects' | 'alerts' | 'lists' | 'drive_links' | 'seguimiento' | 'peticiones' | 'file_cleaner' | 'performance' | 'contratacion' | 'geocampo';
+export type PermissionModule = 'dashboard' | 'reports' | 'projects' | 'alerts' | 'lists' | 'drive_links' | 'seguimiento' | 'peticiones' | 'file_cleaner' | 'performance' | 'contratacion' | 'geocampo' | 'arl' | 'arl_afiliacion';
 export type PermissionLevel = 'none' | 'view' | 'edit';
 
 // Nivel con el que arranca un módulo para un usuario no-admin cuando no hay
@@ -23,6 +23,8 @@ const MODULE_DEFAULT_LEVEL: Record<PermissionModule, PermissionLevel> = {
   performance: 'none',
   contratacion: 'none',
   geocampo: 'none',
+  arl: 'none',
+  arl_afiliacion: 'none',
 };
 
 interface AuthUser {
