@@ -164,6 +164,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             <LogIn className="h-3.5 w-3.5" />
             Iniciar sesión con Google
           </a>
+          <p className="mt-4 text-[11px] text-slate-400">
+            Al usar esta plataforma, tus datos se tratan según el{' '}
+            <a href="/privacidad.html" target="_blank" rel="noopener noreferrer" className="underline hover:text-slate-600">
+              aviso de privacidad
+            </a>
+            .
+          </p>
         </div>
       </div>
     );
