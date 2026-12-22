@@ -3,7 +3,7 @@ import { getAccessibleProjectIds, getModuleLevelRequest, getSessionUser } from '
 import { CAMPO_CUENTA_LABEL, CHECKLIST_CONTRATISTA, COLUMNS, DOCUMENTOS_OPCIONES, ESTADOS_CUENTA, camposFaltantes, leerPestana, normalizeText, type PlantillaLeida } from './contratacion-plantilla.js';
 import { readSheetsToken } from './google-oauth.js';
 import { getSheetValues, getSpreadsheetInfo } from './google-sheets.js';
-import { getDriveAccessToken } from './google-drive.js';
+import { getDriveAccessToken, listDriveChildren } from './google-drive.js';
 import {
   DriveError, descargarParaVer, esCarpeta, extraerTexto, guardarEnCarpeta, idDeEnlaceDrive, listarArchivos, mensajeDeLectura, metadatos, sePuedeLeer, sePuedeVer,
   type ArchivoDrive,
@@ -1364,10 +1364,65 @@ function errorDeEnlace(error: unknown, email: string): never {
   throw error;
 }
 
-async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, email: string, rawUrl: string, quien: string, autor: string | null) {
+// "Cuenta #1", "Cuenta 1", "Cuenta No. 1"... el número de la cuenta de cobro
+// que corresponde a esa subcarpeta, o null si el nombre no tiene esa forma.
+const RE_SUBCARPETA_CUENTA = /^cuenta\b[^\d]{0,8}(\d{1,3})\b/i;
+function numeroDeSubcarpeta(nombre: string): number | null {
+  const m = nombre.trim().match(RE_SUBCARPETA_CUENTA);
+  return m ? Number(m[1]) : null;
+}
+
+// Si lo que se pegó es la carpeta del contratista -- con una subcarpeta por
+// cuenta de cobro, nombradas "Cuenta #1", "Cuenta #2"... -- vincula cada
+// subcarpeta con la cuenta cuyo número coincida, en vez de mezclar los
+// documentos de todas las cuentas en una sola (que es lo que haría
+// listarArchivos al bajar por las subcarpetas). Devuelve los cuentaId que
+// quedaron vinculados así, o null si la carpeta no tiene subcarpetas con ese
+// nombre (no es la carpeta de un contratista, sino la de una sola cuenta).
+async function vincularSubcarpetas(
+  sql: SqlClient, cuentaId: number, token: string, carpeta: ArchivoDrive, quien: string, autor: string | null,
+): Promise<number[] | null> {
+  const hijos = await listDriveChildren(token, carpeta.id);
+  const subcarpetas = hijos
+    .filter((h) => h.mimeType === 'application/vnd.google-apps.folder')
+    .map((h) => ({ ...h, numero: numeroDeSubcarpeta(h.name) }))
+    .filter((h): h is typeof h & { numero: number } => h.numero !== null);
+  if (!subcarpetas.length) return null;
+
+  const [fila] = (await sql`SELECT contratista_id AS "contratistaId" FROM cuentas_cobro WHERE cuenta_id = ${cuentaId}`) as any[];
+  if (!fila) return null;
+  const cuentas = (await sql`SELECT cuenta_id AS id, numero FROM cuentas_cobro WHERE contratista_id = ${fila.contratistaId}`) as any[];
+
+  const vinculadas: number[] = [];
+  for (const sub of subcarpetas) {
+    const cuenta = cuentas.find((c: any) => Number(c.numero) === sub.numero);
+    if (!cuenta) continue;
+    const id = Number(cuenta.id);
+    const [actual] = (await sql`SELECT drive_id FROM cuenta_cobro_drive WHERE cuenta_id = ${id}`) as any[];
+    if (actual?.drive_id === sub.id) { vinculadas.push(id); continue; }
+    if (actual) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${id}`;
+    await sql`
+      INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por)
+      VALUES (${id}, ${`https://drive.google.com/drive/folders/${sub.id}`}, ${sub.id}, TRUE, ${sub.name}, ${quien})
+      ON CONFLICT (cuenta_id) DO UPDATE SET url = EXCLUDED.url, drive_id = EXCLUDED.drive_id, es_carpeta = EXCLUDED.es_carpeta,
+        nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW()
+    `;
+    await registrar(sql, autor, [{ cuentaId: id, accion: 'documentos', detalle: `Vinculó documentos de Drive desde la carpeta del contratista: «${sub.name}»` }]);
+    vinculadas.push(id);
+  }
+  return vinculadas;
+}
+
+async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, email: string, rawUrl: string, quien: string, autor: string | null): Promise<number[] | null> {
   const id = idDeEnlaceDrive(rawUrl);
   if (!id) throw new HttpError(400, 'Pega el enlace de una carpeta o de un archivo de Google Drive (https://drive.google.com/…).');
   const archivo = await metadatos(token, id).catch((error) => errorDeEnlace(error, email));
+
+  if (esCarpeta(archivo)) {
+    const distribuidas = await vincularSubcarpetas(sql, cuentaId, token, archivo, quien, autor).catch((error) => errorDeEnlace(error, email));
+    if (distribuidas) return distribuidas;
+  }
+
   const [actual] = (await sql`SELECT drive_id FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
   if (actual && actual.drive_id !== archivo.id) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`;
   await sql`
@@ -1379,6 +1434,7 @@ async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, em
   if (actual?.drive_id !== archivo.id) {
     await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `${actual ? 'Cambió el enlace de Drive a' : 'Vinculó documentos de Drive:'} «${archivo.name}»` }]);
   }
+  return null;
 }
 
 // Pone al día la lista con lo que hay en Drive: agrega lo nuevo, marca para
@@ -1511,14 +1567,22 @@ async function documentosDeCuenta(
       return ok(await fetchDocumentos(sql, cuentaId));
     }
     const { token, email } = await cuentaDeGoogleConectada(sql, request);
+    let otrasVinculadas: number[] = [];
     if (typeof data.url === 'string') {
       const user = await getSessionUser(request, sql);
-      await vincularDrive(sql, cuentaId, token, email, data.url, user?.email ?? '', autor);
+      const distribuidas = await vincularDrive(sql, cuentaId, token, email, data.url, user?.email ?? '', autor);
+      if (distribuidas) {
+        if (!distribuidas.includes(cuentaId)) {
+          throw new HttpError(400, 'Esa carpeta tiene subcarpetas por cuenta («Cuenta #…»), pero ninguna coincide con el número de esta cuenta.');
+        }
+        otrasVinculadas = distribuidas.filter((otroId) => otroId !== cuentaId);
+      }
     }
     // Al seguir leyendo (continuar) no hace falta volver a listar la carpeta.
     if (!data.continuar) await revisarCarpeta(sql, cuentaId, token, email);
     await leerPendientes(sql, cuentaId, token, inicio);
-    return ok(await fetchDocumentos(sql, cuentaId));
+    const resultado = await fetchDocumentos(sql, cuentaId);
+    return ok(otrasVinculadas.length ? { ...resultado, otrasVinculadas } : resultado);
   }
 
   throw new HttpError(405, 'Operación no soportada.');

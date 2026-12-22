@@ -36,7 +36,14 @@ interface EstadoDocumentos {
   planilla: ResumenPlanilla | null;
   ibc?: RevisionIbc | null; // la revisión del IBC de la planilla pagada
   pendientes: number;
+  otrasVinculadas?: number[]; // otras cuentas del contratista que quedaron vinculadas al detectar subcarpetas "Cuenta #N"
 }
+
+// Cuando se pega la carpeta del contratista (con subcarpetas "Cuenta #1",
+// "Cuenta #2"...), el servidor vincula de una vez todas las cuentas que
+// coincidan; las demás instancias de este componente (una por cuenta) se
+// enteran por este evento y recargan la suya si les tocó.
+const EVENTO_DRIVE_VINCULADO = 'contratacion:drive-vinculado';
 
 const BOTON = 'inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50 disabled:opacity-50';
 
@@ -75,6 +82,7 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   const [editandoUrl, setEditandoUrl] = useState(false);
   const [url, setUrl] = useState('');
   const [visor, setVisor] = useState<string | null>(null); // fileId abierto
+  const [aviso, setAviso] = useState('');
   const vivo = useRef(true);
   useEffect(() => () => { vivo.current = false; }, []);
 
@@ -101,12 +109,17 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   const leer = async (data: Record<string, unknown>, fase: 'vinculando' | 'leyendo') => {
     setOcupado(fase);
     setError('');
+    setAviso('');
     try {
       let actual = await contratacionRequest<EstadoDocumentos>('POST', {}, { kind: 'contratacionDocumentos', data: { cuentaId: Number(cuentaId), ...data } });
       if (!vivo.current) return;
       setEstado(actual);
       setEditandoUrl(false);
       setOcupado('leyendo');
+      if (actual.otrasVinculadas?.length) {
+        setAviso(`Se detectaron subcarpetas por cuenta en esa carpeta: también se vinculó la de ${actual.otrasVinculadas.length === 1 ? 'otra cuenta' : `otras ${actual.otrasVinculadas.length} cuentas`} de este contratista.`);
+        window.dispatchEvent(new CustomEvent(EVENTO_DRIVE_VINCULADO, { detail: { cuentaIds: actual.otrasVinculadas } }));
+      }
       while (actual.pendientes > 0 && vivo.current) {
         const siguiente = await contratacionRequest<EstadoDocumentos>('POST', {}, { kind: 'contratacionDocumentos', data: { cuentaId: Number(cuentaId), continuar: true } });
         if (!vivo.current) return;
@@ -132,6 +145,17 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
     window.addEventListener(EVENTO_CERTIFICADO, alSubir);
     return () => window.removeEventListener(EVENTO_CERTIFICADO, alSubir);
   }, [cuentaId]);
+
+  // Cuando OTRA cuenta del mismo contratista vincula la carpeta y detecta
+  // subcarpetas "Cuenta #N", esta instancia recarga la suya si le tocó.
+  useEffect(() => {
+    const alVincular = (e: Event) => {
+      const detalle = (e as CustomEvent<{ cuentaIds: number[] }>).detail;
+      if (detalle.cuentaIds.includes(Number(cuentaId))) void cargar();
+    };
+    window.addEventListener(EVENTO_DRIVE_VINCULADO, alVincular);
+    return () => window.removeEventListener(EVENTO_DRIVE_VINCULADO, alVincular);
+  }, [cuentaId, cargar]);
 
   const desvincular = async () => {
     if (!window.confirm(`¿Quitar el enlace de Drive de la cuenta de ${mes}? Los archivos siguen en Drive; solo se borra lo leído aquí.`)) return;
@@ -209,7 +233,7 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
       {mostrarFormulario && (
         <div className="mt-2 space-y-1">
           {formulario}
-          <p className="text-[11px] text-slate-500">Pega el enlace de la carpeta (o del archivo) con los documentos de esta cuenta. Debe estar compartida con la cuenta de Google conectada en la app.</p>
+          <p className="text-[11px] text-slate-500">Pega el enlace de la carpeta (o del archivo) con los documentos de esta cuenta, o el de la carpeta del contratista si tiene una subcarpeta por cuenta («Cuenta #1», «Cuenta #2»…): se vincula cada una con la cuenta que le corresponda. Debe estar compartida con la cuenta de Google conectada en la app.</p>
         </div>
       )}
 
@@ -220,6 +244,7 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
         </p>
       )}
       {error && <p className="mt-2 flex items-start gap-1.5 text-xs text-rose-700" role="alert"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {error}</p>}
+      {aviso && <p className="mt-2 flex items-start gap-1.5 text-xs text-emerald-700" role="status"><Check className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {aviso}</p>}
 
       {vinculo && !editandoUrl && (
         <>
