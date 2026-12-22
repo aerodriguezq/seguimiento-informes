@@ -15,7 +15,7 @@ jobs:
     steps:
       - name: Barrido de deteccion de entregas (avanza el flujo si llego el correo)
         run: |
-          curl -sf -X GET "https://seguimiento-informes.vercel.app/api/reports" \
+          curl -sf -X GET "https://informes-egdn.vercel.app/api/reports" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
 
   recordatorios-alertas:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - name: Envio de recordatorios de alertas vencidas
         run: |
-          curl -sf -X GET "https://seguimiento-informes.vercel.app/api/alerts" \
+          curl -sf -X GET "https://informes-egdn.vercel.app/api/alerts" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
 
   copia-drive:
@@ -31,7 +31,7 @@ jobs:
     steps:
       - name: Continuar copias/validaciones de Drive en curso (sin depender de que alguien tenga la pagina abierta)
         run: |
-          curl -sf -X GET "https://seguimiento-informes.vercel.app/api/drive-copy-direct" \
+          curl -sf -X GET "https://informes-egdn.vercel.app/api/drive-copy-direct" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
 
   # Importacion del cronograma de Seguimiento desde Google Sheets: ya no
@@ -43,5 +43,5 @@ jobs:
     steps:
       - name: Reimportar el cronograma de Seguimiento desde Google Sheets
         run: |
-          curl -sf -X GET "https://seguimiento-informes.vercel.app/api/projects" \
+          curl -sf -X GET "https://informes-egdn.vercel.app/api/projects" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
