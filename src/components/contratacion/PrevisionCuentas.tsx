@@ -17,7 +17,7 @@ export const PrevisionCuentas: React.FC<PrevisionCuentasProps> = ({ fechaInicio,
   const calculo = calcularCuentas(fechaInicio || null, fechaFin || null, fechaLiquidacion || null);
   if (!calculo) {
     return (
-      <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-500 sm:col-span-2" aria-label="Cuentas de cobro previstas">
+      <div className="col-span-full rounded-lg border border-dashed border-slate-200 bg-slate-50 p-3 text-xs text-slate-500" aria-label="Cuentas de cobro previstas">
         <Calculator className="mr-1 inline h-3.5 w-3.5" /> Registra la fecha de inicio y la de fin para calcular cuántas cuentas de cobro serían.
       </div>
     );
@@ -27,7 +27,7 @@ export const PrevisionCuentas: React.FC<PrevisionCuentasProps> = ({ fechaInicio,
     calculo.diasUltimoMes !== null && `${fmtPeriodo(calculo.hasta)} es parcial (${calculo.diasUltimoMes} días)`,
   ].filter(Boolean);
   return (
-    <div className={`space-y-1 rounded-lg border p-3 text-xs sm:col-span-2 ${calculo.liquidada ? 'border-amber-200 bg-amber-50/70' : 'border-blue-100 bg-blue-50/60'}`} aria-label="Cuentas de cobro previstas">
+    <div className={`col-span-full space-y-1 rounded-lg border p-3 text-xs ${calculo.liquidada ? 'border-amber-200 bg-amber-50/70' : 'border-blue-100 bg-blue-50/60'}`} aria-label="Cuentas de cobro previstas">
       <p className="flex items-center gap-1.5 font-semibold text-slate-800">
         <Calculator className="h-3.5 w-3.5 text-blue-600" />
         Serían {plural(calculo.total)} de cobro

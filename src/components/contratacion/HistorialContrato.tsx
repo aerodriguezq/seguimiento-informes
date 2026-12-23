@@ -83,7 +83,7 @@ export const HistorialContrato: React.FC<HistorialContratoProps> = ({ contratist
   };
 
   return (
-    <section className="sm:col-span-2" aria-label="Historial de prórrogas y cambios de fecha">
+    <section className="col-span-full" aria-label="Historial de prórrogas y cambios de fecha">
       <button type="button" onClick={() => setVerHistorial((v) => !v)} aria-expanded={verHistorial} className="inline-flex items-center gap-1.5 text-xs! font-semibold! text-[#1a7fe0]">
         {verHistorial ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
         <History className="h-4 w-4" /> Historial de prórrogas y cambios{historial ? ` (${historial.length})` : ''}

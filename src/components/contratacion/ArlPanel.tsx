@@ -479,23 +479,25 @@ const OcupacionRow: React.FC<{
 
 // ------------------------------------------------------------- ficha ARL
 
-const CAMPOS_FICHA: { campo: CampoArl; label: string }[] = [
-  { campo: 'cedula', label: 'Documento' },
-  { campo: 'apellidos', label: 'Apellidos' },
-  { campo: 'nombres', label: 'Nombres' },
-  { campo: 'fechaNacimiento', label: 'Fecha de nacimiento' },
-  { campo: 'sexo', label: 'Sexo' },
-  { campo: 'correo', label: 'Correo electrónico' },
-  { campo: 'celular', label: 'Celular' },
-  { campo: 'direccion', label: 'Dirección de residencia' },
-  { campo: 'municipioResidencia', label: 'Municipio de residencia' },
-  { campo: 'eps', label: 'EPS' },
-  { campo: 'afp', label: 'Fondo de pensiones (AFP)' },
-  { campo: 'municipio', label: 'Municipio donde labora' },
-  { campo: 'fechaInicio', label: 'Inicio del contrato' },
-  { campo: 'fechaFin', label: 'Fin del contrato' },
-  { campo: 'honorarios', label: 'Honorarios mensuales' },
-  { campo: 'actividadEconomica', label: 'Actividad económica propia (riesgo)' },
+const GRUPOS_FICHA = ['Identificación', 'Contacto y residencia', 'Laboral y seguridad social'] as const;
+
+const CAMPOS_FICHA: { campo: CampoArl; label: string; grupo: (typeof GRUPOS_FICHA)[number] }[] = [
+  { campo: 'cedula', label: 'Documento', grupo: 'Identificación' },
+  { campo: 'apellidos', label: 'Apellidos', grupo: 'Identificación' },
+  { campo: 'nombres', label: 'Nombres', grupo: 'Identificación' },
+  { campo: 'fechaNacimiento', label: 'Fecha de nacimiento', grupo: 'Identificación' },
+  { campo: 'sexo', label: 'Sexo', grupo: 'Identificación' },
+  { campo: 'correo', label: 'Correo electrónico', grupo: 'Contacto y residencia' },
+  { campo: 'celular', label: 'Celular', grupo: 'Contacto y residencia' },
+  { campo: 'direccion', label: 'Dirección de residencia', grupo: 'Contacto y residencia' },
+  { campo: 'municipioResidencia', label: 'Municipio de residencia', grupo: 'Contacto y residencia' },
+  { campo: 'eps', label: 'EPS', grupo: 'Laboral y seguridad social' },
+  { campo: 'afp', label: 'Fondo de pensiones (AFP)', grupo: 'Laboral y seguridad social' },
+  { campo: 'municipio', label: 'Municipio donde labora', grupo: 'Laboral y seguridad social' },
+  { campo: 'fechaInicio', label: 'Inicio del contrato', grupo: 'Laboral y seguridad social' },
+  { campo: 'fechaFin', label: 'Fin del contrato', grupo: 'Laboral y seguridad social' },
+  { campo: 'honorarios', label: 'Honorarios mensuales', grupo: 'Laboral y seguridad social' },
+  { campo: 'actividadEconomica', label: 'Actividad económica propia (riesgo)', grupo: 'Laboral y seguridad social' },
 ];
 
 // Todos los datos de ARL de una persona en un formulario, con listas de la
@@ -548,7 +550,7 @@ const FichaArl: React.FC<{
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/50" role="dialog" aria-modal="true" aria-label={`Datos de ARL de ${fullName(contratista)}`}>
       <button type="button" className="flex-1 cursor-default" onClick={onClose} aria-label="Cerrar" tabIndex={-1} />
-      <div className="flex h-full w-full max-w-2xl flex-col bg-white shadow-2xl">
+      <div className="flex h-full w-full max-w-3xl flex-col bg-white shadow-2xl">
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="min-w-0">
             <h3 className="truncate text-sm font-bold text-slate-900">Datos de ARL · {fullName(contratista)}</h3>
@@ -559,15 +561,22 @@ const FichaArl: React.FC<{
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
           {notice && <p className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 text-xs text-emerald-800" role="status">{notice}</p>}
           {error && <p className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-700" role="alert">{error}</p>}
-          <form id="ficha-arl" onSubmit={guardar} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {CAMPOS_FICHA.map(({ campo, label }) => (
-              <div key={campo} className={`space-y-1 ${['municipioResidencia', 'municipio', 'cedula', 'direccion'].includes(campo) ? 'sm:col-span-2' : ''}`}>
-                <span className="text-[11px] font-semibold text-slate-600">{label}</span>
-                {control(campo, form[campo], (v) => setForm((prev) => ({ ...prev, [campo]: v })), catalogos, !editable || saving, tipoDocumento, setTipoDocumento)}
-                {campo === 'actividadEconomica' && (
-                  <p className="text-[11px] text-slate-500">{infoActividad ? `Se usa ${actividad}, riesgo ${infoActividad.riesgo}${contratista.actividadEconomica ? '' : ' (el de la empresa)'}.` : 'Sin actividad válida.'}</p>
-                )}
-                {faltaEn(campo) && <p className="text-[11px] font-semibold text-amber-700">Falta: {faltaEn(campo)}</p>}
+          <form id="ficha-arl" onSubmit={guardar} className="space-y-3">
+            {GRUPOS_FICHA.map((grupo) => (
+              <div key={grupo} className="rounded-lg border border-slate-200 bg-slate-100/80 p-3">
+                <h5 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-blue-900">{grupo}</h5>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {CAMPOS_FICHA.filter((c) => c.grupo === grupo).map(({ campo, label }) => (
+                    <div key={campo} className={`space-y-1 ${['municipioResidencia', 'municipio', 'cedula', 'direccion'].includes(campo) ? 'sm:col-span-2' : ''}`}>
+                      <span className="text-[11px] font-semibold text-slate-600">{label}</span>
+                      {control(campo, form[campo], (v) => setForm((prev) => ({ ...prev, [campo]: v })), catalogos, !editable || saving, tipoDocumento, setTipoDocumento)}
+                      {campo === 'actividadEconomica' && (
+                        <p className="text-[11px] text-slate-500">{infoActividad ? `Se usa ${actividad}, riesgo ${infoActividad.riesgo}${contratista.actividadEconomica ? '' : ' (el de la empresa)'}.` : 'Sin actividad válida.'}</p>
+                      )}
+                      {faltaEn(campo) && <p className="text-[11px] font-semibold text-amber-700">Falta: {faltaEn(campo)}</p>}
+                    </div>
+                  ))}
+                </div>
               </div>
             ))}
           </form>

@@ -270,29 +270,34 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 </Subseccion>
               </section>
 
-              <Section title="Proceso de contratación" hidden={tab !== 'contratacion'}>
-                <Field label="Solicitud de documentos al personal"><DateInput value={form.fechaSolicitudDocumentos} onChange={set('fechaSolicitudDocumentos')} /></Field>
-                <Field label="Documentos completos">
-                  <ListaDesplegable label="Documentos completos" value={form.documentosCompletos} opciones={aOpciones(DOCUMENTOS_OPCIONES)} onChange={set('documentosCompletos')} className={INPUT} />
-                </Field>
-                <Field label="Solicitud a jurídica"><DateInput value={form.fechaSolicitudJuridica} onChange={set('fechaSolicitudJuridica')} /></Field>
-                <Field label="Recepción de contrato enviado por jurídica"><DateInput value={form.fechaRecepcionContrato} onChange={set('fechaRecepcionContrato')} /></Field>
-                <Field label="Fecha de inicio"><DateInput value={form.fechaInicio} onChange={set('fechaInicio')} /></Field>
-                <Field label="Fecha de fin del contrato"><DateInput value={form.fechaFin} onChange={set('fechaFin')} /></Field>
-                <Field label="Liquidación anticipada (si se liquida antes)"><DateInput value={form.fechaLiquidacion} onChange={set('fechaLiquidacion')} /></Field>
-                <Field label="Motivo de la liquidación anticipada">
-                  <input value={form.motivoLiquidacion} onChange={(e) => set('motivoLiquidacion')(e.target.value)} disabled={!form.fechaLiquidacion && !form.motivoLiquidacion} placeholder={form.fechaLiquidacion ? '¿Por qué se liquida antes?' : 'Primero la fecha de liquidación'} className={INPUT} />
-                </Field>
-                <PrevisionCuentas fechaInicio={form.fechaInicio} fechaFin={form.fechaFin} fechaLiquidacion={form.fechaLiquidacion} lleva={contratista ? contratista.cuentas.length : null} />
-                <Field label="Motivo de prórroga o terminación anticipada (si vas a cambiar las fechas)" wide>
-                  <textarea
-                    rows={2}
-                    value={motivoCambioFechas}
-                    onChange={(e) => { setIsDirty(true); setNotice(''); setMotivoCambioFechas(e.target.value); }}
-                    placeholder="Ej.: Otrosí No. 1, se amplía el contrato un mes más."
-                    className={INPUT}
-                  />
-                </Field>
+              <section className={tab !== 'contratacion' ? 'hidden' : 'space-y-3'}>
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Proceso de contratación</h4>
+                <Subseccion title="Trámite de documentos">
+                  <Field label="Solicitud de documentos al personal"><DateInput value={form.fechaSolicitudDocumentos} onChange={set('fechaSolicitudDocumentos')} /></Field>
+                  <Field label="Documentos completos">
+                    <ListaDesplegable label="Documentos completos" value={form.documentosCompletos} opciones={aOpciones(DOCUMENTOS_OPCIONES)} onChange={set('documentosCompletos')} className={INPUT} />
+                  </Field>
+                  <Field label="Solicitud a jurídica"><DateInput value={form.fechaSolicitudJuridica} onChange={set('fechaSolicitudJuridica')} /></Field>
+                  <Field label="Recepción de contrato enviado por jurídica"><DateInput value={form.fechaRecepcionContrato} onChange={set('fechaRecepcionContrato')} /></Field>
+                </Subseccion>
+                <Subseccion title="Vigencia del contrato">
+                  <Field label="Fecha de inicio"><DateInput value={form.fechaInicio} onChange={set('fechaInicio')} /></Field>
+                  <Field label="Fecha de fin del contrato"><DateInput value={form.fechaFin} onChange={set('fechaFin')} /></Field>
+                  <Field label="Liquidación anticipada (si se liquida antes)"><DateInput value={form.fechaLiquidacion} onChange={set('fechaLiquidacion')} /></Field>
+                  <Field label="Motivo de la liquidación anticipada">
+                    <input value={form.motivoLiquidacion} onChange={(e) => set('motivoLiquidacion')(e.target.value)} disabled={!form.fechaLiquidacion && !form.motivoLiquidacion} placeholder={form.fechaLiquidacion ? '¿Por qué se liquida antes?' : 'Primero la fecha de liquidación'} className={INPUT} />
+                  </Field>
+                  <PrevisionCuentas fechaInicio={form.fechaInicio} fechaFin={form.fechaFin} fechaLiquidacion={form.fechaLiquidacion} lleva={contratista ? contratista.cuentas.length : null} />
+                  <Field label="Motivo de prórroga o terminación anticipada (si vas a cambiar las fechas)" wide>
+                    <textarea
+                      rows={2}
+                      value={motivoCambioFechas}
+                      onChange={(e) => { setIsDirty(true); setNotice(''); setMotivoCambioFechas(e.target.value); }}
+                      placeholder="Ej.: Otrosí No. 1, se amplía el contrato un mes más."
+                      className={INPUT}
+                    />
+                  </Field>
+                </Subseccion>
                 {contratista && (
                   <HistorialContrato
                     contratistaId={contratista.id}
@@ -300,7 +305,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     canDelete={canDelete}
                   />
                 )}
-              </Section>
+              </section>
             </fieldset>
           </form>}
 
@@ -393,14 +398,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   );
 };
 
-const Section: React.FC<{ title: string; hidden: boolean; children: React.ReactNode }> = ({ title, hidden, children }) => (
-  <section className={hidden ? 'hidden' : 'space-y-2.5'}>
-    <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{title}</h4>
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
-  </section>
-);
-
-// Agrupa los campos de una Section en bloques: cada uno, su propia tarjeta
+// Agrupa los campos de una pestaña en bloques: cada uno, su propia tarjeta
 // opaca, para que no se vean como una sola lista larga.
 const Subseccion: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
   <div className="rounded-lg border border-slate-200 bg-slate-100/80 p-3">
