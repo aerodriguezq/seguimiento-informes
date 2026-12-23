@@ -479,38 +479,38 @@ const VisorDocumentoGeneral: React.FC<{ doc: DocumentoGeneral; onClose: () => vo
       .catch((e) => setTexto(e instanceof Error ? `(${e.message})` : ''));
   }, [verTexto, texto, doc.leido, doc.cuentaId, doc.fileId]);
 
+  // Al lado izquierdo de la ficha (que queda a la derecha): sin fondo oscuro
+  // propio, para poder ver el documento y llenar los datos al mismo tiempo.
   return createPortal(
-    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/60 p-2 sm:p-6" role="dialog" aria-modal="true" aria-label={doc.nombre} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="flex h-full max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
-        <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
-          <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800" title={doc.nombre}>{doc.nombre}</h3>
-          {doc.enlace && <a href={doc.enlace} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"><ExternalLink className="h-3 w-3" /> Abrir en Drive</a>}
-          <button ref={cerrarRef} type="button" onClick={onClose} aria-label="Cerrar visor" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
-        </header>
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="min-h-0 flex-1 bg-slate-100">
-            {!doc.sePuedeVer && (
-              <p className="p-6 text-sm text-slate-600">Este formato no se puede mostrar aquí. {doc.enlace && <a href={doc.enlace} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 hover:underline">Ábrelo en Drive</a>}</p>
-            )}
-            {doc.sePuedeVer && !archivo && !errorArchivo && <p className="flex items-center gap-2 p-6 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Abriendo el archivo…</p>}
-            {errorArchivo && <p className="p-6 text-sm text-rose-700">{errorArchivo} {doc.enlace && <a href={doc.enlace} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 hover:underline">Abrir en Drive</a>}</p>}
-            {archivo && (archivo.tipo.startsWith('image/')
-              ? <div className="h-full overflow-auto p-4"><img src={archivo.url} alt={doc.nombre} className="mx-auto max-w-full shadow" /></div>
-              : <iframe src={archivo.url} title={doc.nombre} className="h-full w-full border-0" />)}
+    <div className="fixed inset-y-0 left-0 z-[60] flex h-full w-full max-w-xl flex-col overflow-hidden border-r border-slate-200 bg-white shadow-2xl" role="dialog" aria-modal="true" aria-label={doc.nombre}>
+      <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
+        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800" title={doc.nombre}>{doc.nombre}</h3>
+        {doc.enlace && <a href={doc.enlace} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"><ExternalLink className="h-3 w-3" /> Abrir en Drive</a>}
+        <button ref={cerrarRef} type="button" onClick={onClose} aria-label="Cerrar visor" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+      </header>
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="min-h-0 flex-1 bg-slate-100">
+          {!doc.sePuedeVer && (
+            <p className="p-6 text-sm text-slate-600">Este formato no se puede mostrar aquí. {doc.enlace && <a href={doc.enlace} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 hover:underline">Ábrelo en Drive</a>}</p>
+          )}
+          {doc.sePuedeVer && !archivo && !errorArchivo && <p className="flex items-center gap-2 p-6 text-sm text-slate-500"><Loader2 className="h-4 w-4 animate-spin" /> Abriendo el archivo…</p>}
+          {errorArchivo && <p className="p-6 text-sm text-rose-700">{errorArchivo} {doc.enlace && <a href={doc.enlace} target="_blank" rel="noreferrer" className="font-semibold text-blue-700 hover:underline">Abrir en Drive</a>}</p>}
+          {archivo && (archivo.tipo.startsWith('image/')
+            ? <div className="h-full overflow-auto p-4"><img src={archivo.url} alt={doc.nombre} className="mx-auto max-w-full shadow" /></div>
+            : <iframe src={archivo.url} title={doc.nombre} className="h-full w-full border-0" />)}
+        </div>
+        <div className="border-t border-slate-200 px-4 py-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <button type="button" onClick={() => setVerTexto((v) => !v)} disabled={!doc.leido} aria-expanded={verTexto} className="inline-flex items-center gap-1 text-xs! font-semibold! text-blue-700 hover:underline disabled:text-slate-400">
+              <ScanText className="h-3.5 w-3.5" /> {verTexto ? 'Ocultar texto reconocido' : 'Ver texto reconocido'}
+            </button>
+            {doc.error && <span className="text-amber-700">{doc.error}</span>}
           </div>
-          <div className="border-t border-slate-200 px-4 py-2">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-              <button type="button" onClick={() => setVerTexto((v) => !v)} disabled={!doc.leido} aria-expanded={verTexto} className="inline-flex items-center gap-1 text-xs! font-semibold! text-blue-700 hover:underline disabled:text-slate-400">
-                <ScanText className="h-3.5 w-3.5" /> {verTexto ? 'Ocultar texto reconocido' : 'Ver texto reconocido'}
-              </button>
-              {doc.error && <span className="text-amber-700">{doc.error}</span>}
-            </div>
-            {verTexto && (
-              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-2.5 font-sans text-[11px] text-slate-700">
-                {texto === null ? 'Cargando…' : texto || '(Sin texto)'}
-              </pre>
-            )}
-          </div>
+          {verTexto && (
+            <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-slate-50 p-2.5 font-sans text-[11px] text-slate-700">
+              {texto === null ? 'Cargando…' : texto || '(Sin texto)'}
+            </pre>
+          )}
         </div>
       </div>
     </div>,
