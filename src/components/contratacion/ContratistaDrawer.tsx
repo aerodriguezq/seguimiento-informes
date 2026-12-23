@@ -179,7 +179,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   return (
     <div className={`fixed inset-0 z-50 flex bg-slate-900/50 ${verCuentas ? 'items-center justify-center p-2 sm:p-6' : 'justify-end'}`} role="dialog" aria-modal="true" aria-label={contratista ? fullName(contratista) : 'Nuevo contratista'}>
       <button type="button" className={verCuentas ? 'absolute inset-0 cursor-default' : 'flex-1 cursor-default'} onClick={handleClose} aria-label="Cerrar ficha" tabIndex={-1} />
-      <div className={`relative flex w-full flex-col bg-white shadow-2xl ${verCuentas ? 'max-h-full max-w-5xl rounded-lg' : 'h-full max-w-2xl'}`}>
+      <div className={`relative flex w-full flex-col bg-white shadow-2xl ${verCuentas ? 'max-h-full max-w-5xl rounded-lg' : 'h-full max-w-4xl'}`}>
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
           <div className="min-w-0">
             <h3 className="truncate text-sm font-bold text-slate-900">{contratista ? fullName(contratista) : 'Nuevo contratista'}</h3>
@@ -207,64 +207,68 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           {/* Las pestañas se ocultan, no se desmontan: cambiar de pestaña no pierde lo escrito. */}
           {!verCuentas && <form id="contratista-form" onSubmit={handleSave} noValidate>
             <fieldset disabled={!canEdit || isSaving}>
-              <Section title="Datos del contratista" hidden={tab !== 'datos'}>
-                <Subseccion title="Identificación" />
-                <Field label="No. de contrato (identificación)" wide><input value={form.numeroContrato} onChange={(e) => set('numeroContrato')(e.target.value)} placeholder="No se repite en el proyecto" className={INPUT} /></Field>
-                <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Apellidos"><input value={form.apellidos} onChange={(e) => set('apellidos')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Tipo de documento">
-                  <select value={form.tipoDocumento || 'CC'} onChange={(e) => set('tipoDocumento')(e.target.value === 'CC' ? '' : e.target.value)} className={INPUT} aria-label="Tipo de documento">
-                    {TIPOS_DOCUMENTO_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </Field>
-                <Field label="No. de cédula"><input inputMode="numeric" value={form.cedula} onChange={(e) => set('cedula')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Fecha de expedición de la cédula"><DateInput value={form.fechaExpedicionCedula} onChange={set('fechaExpedicionCedula')} /></Field>
-                <Field label="Fecha de nacimiento">
-                  <input type="date" min="1940-01-01" max="2100-12-31" value={form.fechaNacimiento} onChange={(e) => set('fechaNacimiento')(e.target.value)} className={INPUT} />
-                </Field>
-                <Field label="Sexo">
-                  <select value={form.sexo} onChange={(e) => set('sexo')(e.target.value)} className={INPUT} aria-label="Sexo">
-                    <option value="">Elegir…</option>
-                    {SEXOS_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </Field>
+              <section className={tab !== 'datos' ? 'hidden' : 'space-y-3'}>
+                <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Datos del contratista</h4>
+                <Subseccion title="Identificación">
+                  <Field label="No. de contrato (identificación)" wide><input value={form.numeroContrato} onChange={(e) => set('numeroContrato')(e.target.value)} placeholder="No se repite en el proyecto" className={INPUT} /></Field>
+                  <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
+                  <Field label="Apellidos"><input value={form.apellidos} onChange={(e) => set('apellidos')(e.target.value)} className={INPUT} /></Field>
+                  <Field label="Tipo de documento">
+                    <select value={form.tipoDocumento || 'CC'} onChange={(e) => set('tipoDocumento')(e.target.value === 'CC' ? '' : e.target.value)} className={INPUT} aria-label="Tipo de documento">
+                      {TIPOS_DOCUMENTO_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="No. de cédula"><input inputMode="numeric" value={form.cedula} onChange={(e) => set('cedula')(e.target.value)} className={INPUT} /></Field>
+                  <Field label="Fecha de expedición de la cédula"><DateInput value={form.fechaExpedicionCedula} onChange={set('fechaExpedicionCedula')} /></Field>
+                  <Field label="Fecha de nacimiento">
+                    <input type="date" min="1940-01-01" max="2100-12-31" value={form.fechaNacimiento} onChange={(e) => set('fechaNacimiento')(e.target.value)} className={INPUT} />
+                  </Field>
+                  <Field label="Sexo">
+                    <select value={form.sexo} onChange={(e) => set('sexo')(e.target.value)} className={INPUT} aria-label="Sexo">
+                      <option value="">Elegir…</option>
+                      {SEXOS_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                  </Field>
+                </Subseccion>
 
-                <Subseccion title="Contacto y residencia" />
-                <Field label="Correo electrónico"><input type="email" value={form.correo} onChange={(e) => set('correo')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Celular"><input type="tel" value={form.celular} onChange={(e) => set('celular')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Celular 2"><input type="tel" value={form.celular2} onChange={(e) => set('celular2')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Dirección de residencia">
-                  <input value={form.direccion} onChange={(e) => set('direccion')(e.target.value)} placeholder="Calle 10 # 5-20, barrio" className={INPUT} />
-                </Field>
-                <Field label="Municipio de residencia" wide>
-                  {catalogos ? (
-                    <MunicipioSelect value={form.municipioResidencia} catalogos={catalogos} disabled={false} onChange={set('municipioResidencia')} label="Municipio de residencia" />
-                  ) : <input disabled placeholder="Cargando municipios…" className={INPUT} />}
-                </Field>
+                <Subseccion title="Contacto y residencia">
+                  <Field label="Correo electrónico"><input type="email" value={form.correo} onChange={(e) => set('correo')(e.target.value)} className={INPUT} /></Field>
+                  <Field label="Celular"><input type="tel" value={form.celular} onChange={(e) => set('celular')(e.target.value)} className={INPUT} /></Field>
+                  <Field label="Celular 2"><input type="tel" value={form.celular2} onChange={(e) => set('celular2')(e.target.value)} className={INPUT} /></Field>
+                  <Field label="Dirección de residencia">
+                    <input value={form.direccion} onChange={(e) => set('direccion')(e.target.value)} placeholder="Calle 10 # 5-20, barrio" className={INPUT} />
+                  </Field>
+                  <Field label="Municipio de residencia" wide>
+                    {catalogos ? (
+                      <MunicipioSelect value={form.municipioResidencia} catalogos={catalogos} disabled={false} onChange={set('municipioResidencia')} label="Municipio de residencia" />
+                    ) : <input disabled placeholder="Cargando municipios…" className={INPUT} />}
+                  </Field>
+                </Subseccion>
 
-                <Subseccion title="Laboral y seguridad social" />
-                <Field label="Cargo">
-                  <CampoConSugerencias label="Cargo" value={form.cargo} sugerencias={cargos} onChange={set('cargo')} className={INPUT} />
-                </Field>
-                <Field label="Municipio donde labora">
-                  <CampoConSugerencias label="Municipio donde labora" value={form.municipio} sugerencias={municipios} onChange={set('municipio')} className={INPUT} />
-                </Field>
-                <Field label="EPS">
-                  <CampoConSugerencias label="EPS" value={form.eps} sugerencias={EPS_SUGERIDAS} onChange={set('eps')} className={INPUT} />
-                </Field>
-                <Field label="AFP (fondo de pensiones)">
-                  <select value={form.afp} onChange={(e) => set('afp')(e.target.value)} className={INPUT} aria-label="AFP">
-                    <option value="">Elegir…</option>
-                    {AFPS_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
-                  </select>
-                </Field>
-                <Field label="Honorarios mensuales">
-                  <CurrencyInput value={form.honorarios} onChange={set('honorarios')} className={`${INPUT} pl-6`} />
-                </Field>
-                <Field label="Actividad económica propia (7 dígitos)">
-                  <input inputMode="numeric" maxLength={7} value={form.actividadEconomica} onChange={(e) => set('actividadEconomica')(e.target.value.replace(/\D/g, ''))} placeholder="Vacío = la de la empresa contratante" className={INPUT} />
-                </Field>
-              </Section>
+                <Subseccion title="Laboral y seguridad social">
+                  <Field label="Cargo">
+                    <CampoConSugerencias label="Cargo" value={form.cargo} sugerencias={cargos} onChange={set('cargo')} className={INPUT} />
+                  </Field>
+                  <Field label="Municipio donde labora">
+                    <CampoConSugerencias label="Municipio donde labora" value={form.municipio} sugerencias={municipios} onChange={set('municipio')} className={INPUT} />
+                  </Field>
+                  <Field label="EPS">
+                    <CampoConSugerencias label="EPS" value={form.eps} sugerencias={EPS_SUGERIDAS} onChange={set('eps')} className={INPUT} />
+                  </Field>
+                  <Field label="AFP (fondo de pensiones)">
+                    <select value={form.afp} onChange={(e) => set('afp')(e.target.value)} className={INPUT} aria-label="AFP">
+                      <option value="">Elegir…</option>
+                      {AFPS_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                    </select>
+                  </Field>
+                  <Field label="Honorarios mensuales">
+                    <CurrencyInput value={form.honorarios} onChange={set('honorarios')} className={`${INPUT} pl-6`} />
+                  </Field>
+                  <Field label="Actividad económica propia (7 dígitos)">
+                    <input inputMode="numeric" maxLength={7} value={form.actividadEconomica} onChange={(e) => set('actividadEconomica')(e.target.value.replace(/\D/g, ''))} placeholder="Vacío = la de la empresa contratante" className={INPUT} />
+                  </Field>
+                </Subseccion>
+              </section>
 
               <Section title="Proceso de contratación" hidden={tab !== 'contratacion'}>
                 <Field label="Solicitud de documentos al personal"><DateInput value={form.fechaSolicitudDocumentos} onChange={set('fechaSolicitudDocumentos')} /></Field>
@@ -392,14 +396,17 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
 const Section: React.FC<{ title: string; hidden: boolean; children: React.ReactNode }> = ({ title, hidden, children }) => (
   <section className={hidden ? 'hidden' : 'space-y-2.5'}>
     <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{title}</h4>
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{children}</div>
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
   </section>
 );
 
-// Divide los campos de una Section en bloques, para que no se vean como una
-// sola lista larga. col-span-full ocupa toda la fila, en una o dos columnas.
-const Subseccion: React.FC<{ title: string }> = ({ title }) => (
-  <h5 className="col-span-full mt-1 border-t border-slate-100 pt-2.5 text-[11px] font-bold text-blue-900 first:mt-0 first:border-0 first:pt-0">{title}</h5>
+// Agrupa los campos de una Section en bloques: cada uno, su propia tarjeta
+// opaca, para que no se vean como una sola lista larga.
+const Subseccion: React.FC<{ title: string; children: React.ReactNode }> = ({ title, children }) => (
+  <div className="rounded-lg border border-slate-200 bg-slate-100/80 p-3">
+    <h5 className="mb-2 text-[11px] font-bold uppercase tracking-wider text-blue-900">{title}</h5>
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">{children}</div>
+  </div>
 );
 
 interface DocumentoGeneral {
