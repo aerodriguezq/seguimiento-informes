@@ -338,7 +338,13 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
               )}
             </Dropdown>
             {editable && enCuentas && (
-              <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={total === 0} className={secondary}><CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas del mes</button>
+              <button
+                type="button"
+                onClick={() => setIsGenerateOpen((v) => { if (!v && periodo) setGeneratePeriodo(periodo); return !v; })}
+                disabled={total === 0} className={secondary}
+              >
+                <CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas de {fmtPeriodo(generatePeriodo)}
+              </button>
             )}
             {editable && seccion === 'personal' && user.isAdmin && (
               <button
