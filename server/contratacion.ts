@@ -1621,11 +1621,17 @@ async function documentosDeCuenta(
         }
         otrasVinculadas = distribuidas.filter((otroId) => otroId !== cuentaId);
         // Cada cuenta hermana quedó apuntando a su propia subcarpeta, pero
-        // nadie ha listado todavía lo que hay adentro -- sin esto, se verían
-        // vinculadas pero "sin archivos" hasta que alguien entrara a cada una
-        // y le diera "Volver a revisar". El OCR de cada una lo dispara su
-        // propia pantalla al recargar (ver EVENTO_DRIVE_VINCULADO).
-        for (const otroId of otrasVinculadas) await revisarCarpeta(sql, otroId, token, email);
+        // nadie ha listado ni leído todavía lo que hay adentro. El evento
+        // EVENTO_DRIVE_VINCULADO dispara la lectura desde su propia pantalla,
+        // pero solo si esa pantalla está abierta en ese momento -- si nadie
+        // la tiene abierta (p. ej. se vinculó desde una vista de solo
+        // lectura), se quedaría en "Por leer" para siempre. Por eso también
+        // se lee aquí, con el mismo presupuesto de tiempo (inicio) que la
+        // cuenta editada: cada una toma lo que quede del presupuesto total.
+        for (const otroId of otrasVinculadas) {
+          await revisarCarpeta(sql, otroId, token, email);
+          await leerPendientes(sql, otroId, token, inicio);
+        }
       }
     }
     // Al seguir leyendo (continuar) no hace falta volver a listar la carpeta.
