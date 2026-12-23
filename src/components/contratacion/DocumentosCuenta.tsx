@@ -79,6 +79,21 @@ const CedulaAviso: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
     : <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500" title="El número de cédula de la persona no aparece en el texto reconocido">Sin la cédula</span>;
 };
 
+const FilaDocumento: React.FC<{ doc: DocumentoCuenta; onAbrir: () => void }> = ({ doc, onAbrir }) => (
+  <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
+    <button type="button" onClick={onAbrir} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs! text-slate-700 hover:text-blue-700" title="Ver documento">
+      {esImagen(doc.mimeType) ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+      <span className="truncate">{doc.nombre}</span>
+    </button>
+    <CedulaAviso doc={doc} />
+    <TipoChip doc={doc} />
+    {doc.error && <span className="basis-full text-[11px] text-amber-700">{doc.error}</span>}
+    {doc.alertas?.map((alerta) => (
+      <span key={alerta} className="flex basis-full items-start gap-1 text-[11px] font-medium text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {alerta}</span>
+    ))}
+  </li>
+);
+
 export interface VinculoDrive { url: string; nombre: string }
 
 interface DocumentosCuentaProps {
@@ -205,6 +220,8 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   const vinculo = estado?.vinculo ?? null;
   const documentos = estado?.documentos ?? [];
   const leidos = documentos.filter((doc) => doc.leido).length;
+  const generales = documentos.filter((doc) => doc.general);
+  const propios = documentos.filter((doc) => !doc.general);
   const mostrarFormulario = canEdit && (!vinculo || editandoUrl);
 
   const formulario = mostrarFormulario && (
@@ -287,24 +304,24 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
           </ul>
 
           {documentos.length === 0 && estado !== null && !ocupado && <p className="mt-2 text-xs text-slate-500">La carpeta no tiene archivos.</p>}
-          {documentos.length > 0 && (
-            <ul className="mt-2 divide-y divide-slate-100 rounded-md border border-slate-200 bg-white" aria-label="Archivos de la cuenta">
-              {documentos.map((doc) => (
-                <li key={doc.fileId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
-                  <button type="button" onClick={() => setVisor(doc.fileId)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs! text-slate-700 hover:text-blue-700" title="Ver documento">
-                    {esImagen(doc.mimeType) ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
-                    <span className="truncate">{doc.nombre}</span>
-                  </button>
-                  <GeneralAviso doc={doc} />
-                  <CedulaAviso doc={doc} />
-                  <TipoChip doc={doc} />
-                  {doc.error && <span className="basis-full text-[11px] text-amber-700">{doc.error}</span>}
-                  {doc.alertas?.map((alerta) => (
-                    <span key={alerta} className="flex basis-full items-start gap-1 text-[11px] font-medium text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {alerta}</span>
-                  ))}
-                </li>
-              ))}
-            </ul>
+          {generales.length > 0 && (
+            <div className="mt-2.5">
+              <h6 className="flex items-center gap-1 text-[11px] font-semibold text-indigo-800">
+                <FolderOpen className="h-3 w-3" /> Documentos generales del contratista
+              </h6>
+              <p className="text-[11px] text-slate-500">Viven en la carpeta del contratista: aplican a todas sus cuentas de cobro, no solo a esta.</p>
+              <ul className="mt-1 divide-y divide-slate-100 rounded-md border border-indigo-100 bg-indigo-50/40" aria-label="Documentos generales del contratista">
+                {generales.map((doc) => <FilaDocumento key={doc.fileId} doc={doc} onAbrir={() => setVisor(doc.fileId)} />)}
+              </ul>
+            </div>
+          )}
+          {propios.length > 0 && (
+            <div className="mt-2.5">
+              {generales.length > 0 && <h6 className="text-[11px] font-semibold text-slate-600">Documentos de esta cuenta</h6>}
+              <ul className="mt-1 divide-y divide-slate-100 rounded-md border border-slate-200 bg-white" aria-label="Archivos de la cuenta">
+                {propios.map((doc) => <FilaDocumento key={doc.fileId} doc={doc} onAbrir={() => setVisor(doc.fileId)} />)}
+              </ul>
+            </div>
           )}
           <IbcPlanilla ibc={estado?.ibc ?? null} />
         </>
