@@ -26,6 +26,7 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
+  'contratistaDocumentosGenerales',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
   'contratistaHistorial', 'contratistaObservacion', 'contratacionCertificado',
   'contratacionArl', 'contratacionArlCampo', 'contratacionNovedadArl', 'arlEmpresa', 'arlAfiliacion',
@@ -964,6 +965,15 @@ export async function handleContratacion(
       return await documentosDeCuenta(request, response, sql, kind, cuentaId, data, autor);
     }
 
+    // Cédula, RUT, certificación bancaria... los generales del contratista
+    // (viven en su carpeta, no en la de ninguna cuenta en particular): para
+    // verlos desde su ficha, sin tener que entrar a una cuenta.
+    if (kind === 'contratistaDocumentosGenerales' && request.method === 'GET') {
+      const contratistaId = parseId(request.query.contratistaId, 'El contratista');
+      await assertProject(await projectOfContratista(sql, contratistaId));
+      return ok(await fetchDocumentosGenerales(sql, contratistaId));
+    }
+
     // Importación de la plantilla. Agrega a quien falta y, a quien ya existe,
     // solo le completa los campos vacíos: nunca pisa lo escrito en la app.
     // Con dryRun devuelve el plan sin guardar nada.
@@ -1252,6 +1262,38 @@ async function cuentaDeGoogleConectada(sql: SqlClient, request: VercelRequest): 
     throw new HttpError(409, error instanceof Error ? error.message : 'La cuenta de Google conectada ya no es válida.');
   }
 }
+
+// Los generales (cédula, RUT, certificación bancaria...) quedan duplicados
+// en cada cuenta vinculada a la misma carpeta padre (ver revisarCarpeta): para
+// la ficha del contratista basta uno por archivo, el que haya avanzado más
+// en la lectura. cuentaId va con cada uno para poder abrirlo (contratacionArchivo
+// y el texto reconocido se piden con cuentaId + fileId, no con el contratista).
+const fetchDocumentosGenerales = async (sql: SqlClient, contratistaId: number) => {
+  const rows = (await sql`
+    SELECT DISTINCT ON (d.file_id)
+      d.cuenta_id AS "cuentaId", d.file_id AS "fileId", d.nombre, d.mime_type AS "mimeType", d.tamano, d.enlace,
+      COALESCE(d.tipo_manual, d.tipo) AS tipo, (d.tipo_manual IS NOT NULL) AS manual, (d.tipo IS NOT NULL) AS leido, d.error
+    FROM cuenta_cobro_documentos d
+    JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+    WHERE cc.contratista_id = ${contratistaId} AND d.general = TRUE
+    ORDER BY d.file_id, d.leido_en DESC NULLS LAST, d.cuenta_id
+  `) as any[];
+  return rows
+    .map((row) => ({
+      cuentaId: String(row.cuentaId),
+      fileId: row.fileId as string,
+      nombre: row.nombre as string,
+      mimeType: row.mimeType as string,
+      tamano: row.tamano === null ? null : Number(row.tamano),
+      enlace: row.enlace as string,
+      tipo: row.tipo as string | null,
+      manual: Boolean(row.manual),
+      leido: Boolean(row.leido),
+      error: row.error as string,
+      sePuedeVer: sePuedeVer(row.mimeType),
+    }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+};
 
 const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
   const [vinculo] = (await sql`
