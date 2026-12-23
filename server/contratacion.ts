@@ -1436,7 +1436,17 @@ async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, em
   const archivo = await metadatos(token, id).catch((error) => errorDeEnlace(error, email));
 
   if (esCarpeta(archivo)) {
-    const distribuidas = await vincularSubcarpetas(sql, cuentaId, token, archivo, quien, autor).catch((error) => errorDeEnlace(error, email));
+    // Si lo que se pegó ya es la subcarpeta de una sola cuenta ("Cuenta #2",
+    // en vez de la carpeta del contratista que la contiene), subir a su
+    // carpeta padre para detectar ahí las demás "Cuenta #N" hermanas y los
+    // documentos generales (cédula, RUT...) -- si no, esta cuenta quedaría
+    // vinculada sola, sin nada de eso, cada vez que alguien pegara por
+    // error el enlace de su propia subcarpeta.
+    const esSubcarpetaDeCuenta = numeroDeSubcarpeta(archivo.name) !== null && archivo.parents?.[0];
+    const carpetaParaDistribuir = esSubcarpetaDeCuenta
+      ? await metadatos(token, archivo.parents![0]).catch((error) => errorDeEnlace(error, email))
+      : archivo;
+    const distribuidas = await vincularSubcarpetas(sql, cuentaId, token, carpetaParaDistribuir, quien, autor).catch((error) => errorDeEnlace(error, email));
     if (distribuidas) return distribuidas;
   }
 
