@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Plus, Reply, Trash2, X } from 'lucide-react';
 import { CampoConSugerencias, ListaDesplegable, aOpciones } from '../common/ListaDesplegable';
 import { CurrencyInput } from '../common/CurrencyInput';
@@ -10,9 +10,13 @@ import { CuentaEditor, CuentaForm, CuentaTimeline, EMPTY_CUENTA } from './Cuenta
 import { DateInput, Field, INPUT } from './contratacionFields';
 import { Seccion } from './ContratacionShell';
 import { CHECKLIST_CONTRATISTA, Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, contratacionRequest, fmtPeriodo, fullName, todayIso } from './contratacionShared';
+import { AFPS_ARL, SEXOS_ARL, TIPOS_DOCUMENTO_ARL } from '../../../server/contratacion-arl';
+import { MunicipioSelect } from './ArlPanel';
+import { CatalogosArl, cargarPlantilla } from './plantillaArl';
 
 const EMPTY_PERSONA = {
-  nombres: '', apellidos: '', cedula: '', celular: '', celular2: '', cargo: '', municipio: '', eps: '', fechaExpedicionCedula: '', honorarios: '',
+  nombres: '', apellidos: '', cedula: '', tipoDocumento: '', celular: '', celular2: '', cargo: '', municipio: '', eps: '', fechaExpedicionCedula: '', honorarios: '',
+  fechaNacimiento: '', sexo: '', correo: '', direccion: '', municipioResidencia: '', afp: '', actividadEconomica: '',
   fechaSolicitudDocumentos: '', documentosCompletos: 'Pendiente', fechaSolicitudJuridica: '', fechaRecepcionContrato: '',
   numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '',
 };
@@ -54,6 +58,10 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
   contratista, projectId, seccion, canEdit, canDelete, cargos, municipios, initialCuenta, initialTab, initialNotice, onClose, onCreated, onDelete, onChanged,
 }) => {
   const [form, setForm] = useState<PersonaForm>(contratista ? pickForm(EMPTY_PERSONA, contratista) : EMPTY_PERSONA);
+  // Municipio de residencia necesita la lista de municipios de la plantilla
+  // de la ARL (departamento + municipio exactos), igual que en esa sección.
+  const [catalogos, setCatalogos] = useState<CatalogosArl | null>(null);
+  useEffect(() => { cargarPlantilla().then((p) => setCatalogos(p.catalogos)).catch(() => {}); }, []);
   const [motivoCambioFechas, setMotivoCambioFechas] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -191,21 +199,53 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 <Field label="No. de contrato (identificación)" wide><input value={form.numeroContrato} onChange={(e) => set('numeroContrato')(e.target.value)} placeholder="No se repite en el proyecto" className={INPUT} /></Field>
                 <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Apellidos"><input value={form.apellidos} onChange={(e) => set('apellidos')(e.target.value)} className={INPUT} /></Field>
+                <Field label="Tipo de documento">
+                  <select value={form.tipoDocumento || 'CC'} onChange={(e) => set('tipoDocumento')(e.target.value === 'CC' ? '' : e.target.value)} className={INPUT} aria-label="Tipo de documento">
+                    {TIPOS_DOCUMENTO_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </Field>
                 <Field label="No. de cédula"><input inputMode="numeric" value={form.cedula} onChange={(e) => set('cedula')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Fecha de expedición de la cédula"><DateInput value={form.fechaExpedicionCedula} onChange={set('fechaExpedicionCedula')} /></Field>
+                <Field label="Fecha de nacimiento">
+                  <input type="date" min="1940-01-01" max="2100-12-31" value={form.fechaNacimiento} onChange={(e) => set('fechaNacimiento')(e.target.value)} className={INPUT} />
+                </Field>
+                <Field label="Sexo">
+                  <select value={form.sexo} onChange={(e) => set('sexo')(e.target.value)} className={INPUT} aria-label="Sexo">
+                    <option value="">Elegir…</option>
+                    {SEXOS_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
+                </Field>
                 <Field label="EPS">
                   <CampoConSugerencias label="EPS" value={form.eps} sugerencias={EPS_SUGERIDAS} onChange={set('eps')} className={INPUT} />
+                </Field>
+                <Field label="AFP (fondo de pensiones)">
+                  <select value={form.afp} onChange={(e) => set('afp')(e.target.value)} className={INPUT} aria-label="AFP">
+                    <option value="">Elegir…</option>
+                    {AFPS_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+                  </select>
                 </Field>
                 <Field label="Honorarios mensuales">
                   <CurrencyInput value={form.honorarios} onChange={set('honorarios')} className={`${INPUT} pl-6`} />
                 </Field>
+                <Field label="Correo electrónico"><input type="email" value={form.correo} onChange={(e) => set('correo')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Celular"><input type="tel" value={form.celular} onChange={(e) => set('celular')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Celular 2"><input type="tel" value={form.celular2} onChange={(e) => set('celular2')(e.target.value)} className={INPUT} /></Field>
+                <Field label="Dirección de residencia" wide>
+                  <input value={form.direccion} onChange={(e) => set('direccion')(e.target.value)} placeholder="Calle 10 # 5-20, barrio" className={INPUT} />
+                </Field>
+                <Field label="Municipio de residencia" wide>
+                  {catalogos ? (
+                    <MunicipioSelect value={form.municipioResidencia} catalogos={catalogos} disabled={false} onChange={set('municipioResidencia')} label="Municipio de residencia" />
+                  ) : <input disabled placeholder="Cargando municipios…" className={INPUT} />}
+                </Field>
                 <Field label="Cargo">
                   <CampoConSugerencias label="Cargo" value={form.cargo} sugerencias={cargos} onChange={set('cargo')} className={INPUT} />
                 </Field>
-                <Field label="Municipio">
-                  <CampoConSugerencias label="Municipio" value={form.municipio} sugerencias={municipios} onChange={set('municipio')} className={INPUT} />
+                <Field label="Municipio donde labora">
+                  <CampoConSugerencias label="Municipio donde labora" value={form.municipio} sugerencias={municipios} onChange={set('municipio')} className={INPUT} />
+                </Field>
+                <Field label="Actividad económica propia (7 dígitos)">
+                  <input inputMode="numeric" maxLength={7} value={form.actividadEconomica} onChange={(e) => set('actividadEconomica')(e.target.value.replace(/\D/g, ''))} placeholder="Vacío = la de la empresa contratante" className={INPUT} />
                 </Field>
               </Section>
 

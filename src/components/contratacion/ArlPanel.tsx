@@ -356,7 +356,7 @@ const Resumen: React.FC<{ icon: typeof Users; label: string; value: number; hint
 
 // Departamento y municipio de la hoja DEPARTAMENTOS-MUNICIPIOS; se guarda
 // como "MUNICIPIO, DEPARTAMENTO".
-const MunicipioSelect: React.FC<{ value: string; catalogos: CatalogosArl; disabled: boolean; onChange: (v: string) => void; label: string }> = ({ value, catalogos, disabled, onChange, label }) => {
+export const MunicipioSelect: React.FC<{ value: string; catalogos: CatalogosArl; disabled: boolean; onChange: (v: string) => void; label: string }> = ({ value, catalogos, disabled, onChange, label }) => {
   const actual = buscarMunicipio(value, catalogos.municipios).municipio;
   const [depto, setDepto] = useState(actual ? String(actual.codigoDepartamento) : '');
   const deptos = useMemo(() => [...new Map<number, string>(catalogos.municipios.map((m) => [m.codigoDepartamento, m.departamento])).entries()].sort((a, b) => a[1].localeCompare(b[1], 'es')), [catalogos]);

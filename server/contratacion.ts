@@ -126,6 +126,8 @@ function parseDatosArl(data: any): DatosArl {
   };
   const correo = text(valor('correo'));
   if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(correo)) throw new HttpError(400, `El correo "${correo}" no es válido.`);
+  const actividadEconomica = text(valor('actividadEconomica'));
+  if (actividadEconomica && !/^\d{7}$/.test(actividadEconomica)) throw new HttpError(400, 'La actividad económica tiene 7 dígitos.');
   return {
     ...DATOS_ARL_VACIOS,
     tipoDocumento: opcion('tipoDocumento', TIPOS_DOCUMENTO_ARL, 'Tipo de documento'),
@@ -135,6 +137,7 @@ function parseDatosArl(data: any): DatosArl {
     direccion: text(valor('direccion')),
     municipioResidencia: text(valor('municipioResidencia')),
     afp: opcion('afp', AFPS_ARL, 'AFP'),
+    actividadEconomica,
   };
 }
 
@@ -757,10 +760,6 @@ export async function handleContratacion(
         'tipoDocumento', 'fechaNacimiento', 'sexo', 'correo', 'direccion', 'municipioResidencia', 'afp', 'actividadEconomica'];
       const cambios = Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => PERMITIDOS.includes(key)));
       if (!Object.keys(cambios).length) throw new HttpError(400, 'No hay datos para guardar.');
-      if ('actividadEconomica' in cambios) {
-        const actividad = text(cambios.actividadEconomica);
-        if (actividad && !/^\d{7}$/.test(actividad)) throw new HttpError(400, 'La actividad económica tiene 7 dígitos.');
-      }
       const [current] = await fetchContratistas(sql, projectId, id);
       const c = parseContratista({ ...current, ...cambios, observaciones: current.observaciones });
       validarFechasContrato(c);
