@@ -991,17 +991,35 @@ export async function handleContratacion(
     // Leer (o releer) la carpeta de Drive del contratista -- para quien
     // todavía no tiene ninguna cuenta vinculada, que si no se queda sin
     // forma de traer sus generales a Documentos generales.
-    if (kind === 'contratistaDocumentosGenerales' && request.method === 'POST') {
+    if (kind === 'contratistaDocumentosGenerales' && request.method === 'POST' && data.contratistaId !== undefined) {
       const contratistaId = parseId(data.contratistaId, 'El contratista');
       await assertProject(await projectOfContratista(sql, contratistaId));
-      const [persona] = (await sql`SELECT carpeta_drive AS "carpetaDrive" FROM contratistas WHERE contratista_id = ${contratistaId}`) as any[];
-      const folderId = idDeEnlaceDrive(persona?.carpetaDrive ?? '');
-      if (!folderId) throw new HttpError(400, 'Este contratista no tiene una carpeta de Drive vinculada.');
       const { token, email } = await cuentaDeGoogleConectada(sql, request);
-      const inicio = Date.now();
-      await revisarCarpetaContratista(sql, contratistaId, folderId, token, email);
-      await leerPendientesContratista(sql, contratistaId, token, inicio);
+      await leerCarpetaDelContratista(sql, contratistaId, token, email, Date.now());
       return ok(await fetchDocumentosGenerales(sql, contratistaId));
+    }
+
+    // Lo mismo, pero para todos los contratistas del proyecto que tengan
+    // carpeta_drive de una vez -- así no hay que abrir la ficha de cada uno
+    // (p. ej. los recién asignados en un backfill). Presupuesto de tiempo
+    // compartido entre todos: si no alcanza a todos, la pantalla repite la
+    // petición con continuar=true hasta que listo sea true.
+    if (kind === 'contratistaDocumentosGenerales' && request.method === 'POST' && data.contratistaId === undefined) {
+      const projectId = parseId(data.projectId, 'El proyecto');
+      await assertProject(projectId);
+      const { token, email } = await cuentaDeGoogleConectada(sql, request);
+      const pendientes = (await sql`
+        SELECT contratista_id AS id FROM contratistas
+        WHERE proyecto_id = ${projectId} AND carpeta_drive <> '' ORDER BY contratista_id
+      `) as any[];
+      const inicio = Date.now();
+      let procesados = 0;
+      for (const { id } of pendientes) {
+        await leerCarpetaDelContratista(sql, Number(id), token, email, inicio);
+        procesados += 1;
+        if (Date.now() - inicio > PRESUPUESTO_LECTURA_MS) break;
+      }
+      return ok({ total: pendientes.length, procesados, listo: procesados === pendientes.length });
     }
 
     // Verlo (igual que contratacionArchivo, pero validado contra los
@@ -1439,6 +1457,42 @@ async function leerPendientesContratista(sql: SqlClient, contratistaId: number, 
         WHERE contratista_id = ${contratistaId} AND file_id = ${doc.file_id}
       `;
     }
+  }
+}
+
+// Cuentas de este contratista cuya carpeta vinculada (carpeta_padre_id, ver
+// vincularSubcarpetas) es la misma que folderId: sus generales ya se leen
+// por ese lado (ver revisarCarpeta), así que leerlos también en
+// contratista_drive_documentos sería duplicar la llamada a Drive y el
+// documento (fetchDocumentosGenerales ya prioriza el de la cuenta, pero no
+// hay razón para gastar presupuesto de OCR dos veces en lo mismo).
+async function cuentasConMismaCarpeta(sql: SqlClient, contratistaId: number, folderId: string): Promise<number[]> {
+  const rows = (await sql`
+    SELECT cc.cuenta_id AS "cuentaId" FROM cuenta_cobro_drive d
+    JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+    WHERE cc.contratista_id = ${contratistaId} AND d.carpeta_padre_id = ${folderId}
+  `) as any[];
+  return rows.map((r) => Number(r.cuentaId));
+}
+
+// Punto de entrada único para leer la carpeta_drive de un contratista: si
+// ya hay una cuenta vinculada a esa misma carpeta, se refresca por ahí (y se
+// limpia lo que haya quedado de una lectura directa anterior); si no, se lee
+// directo en contratista_drive_documentos.
+async function leerCarpetaDelContratista(sql: SqlClient, contratistaId: number, token: string, email: string, inicio: number) {
+  const [persona] = (await sql`SELECT carpeta_drive AS "carpetaDrive" FROM contratistas WHERE contratista_id = ${contratistaId}`) as any[];
+  const folderId = idDeEnlaceDrive(persona?.carpetaDrive ?? '');
+  if (!folderId) throw new HttpError(400, 'Este contratista no tiene una carpeta de Drive vinculada.');
+  const cuentasPropias = await cuentasConMismaCarpeta(sql, contratistaId, folderId);
+  if (cuentasPropias.length) {
+    await sql`DELETE FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId}`;
+    for (const otraCuentaId of cuentasPropias) {
+      await revisarCarpeta(sql, otraCuentaId, token, email);
+      await leerPendientes(sql, otraCuentaId, token, inicio);
+    }
+  } else {
+    await revisarCarpetaContratista(sql, contratistaId, folderId, token, email);
+    await leerPendientesContratista(sql, contratistaId, token, inicio);
   }
 }
 

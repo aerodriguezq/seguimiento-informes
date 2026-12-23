@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
-  Info, Pencil, Plus, Scale, Search, ShieldCheck, Trash2, Upload, User, Users, X, type LucideIcon,
+  Info, Loader2, Pencil, Plus, ScanText, Scale, Search, ShieldCheck, Trash2, Upload, User, Users, X, type LucideIcon,
 } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
@@ -72,6 +72,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [isGenerateOpen, setIsGenerateOpen] = useState(false);
   const [generatePeriodo, setGeneratePeriodo] = useState(todayIso().slice(0, 7));
+  const [releyendoCarpetas, setReleyendoCarpetas] = useState<{ pasada: number; total: number } | null>(null);
 
   // Descarta respuestas de un proyecto que ya no es el que está en pantalla.
   const projectRef = useRef(projectId);
@@ -268,6 +269,33 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     }
   };
 
+  // Lee de una vez la carpeta_drive de todos los que la tengan vinculada
+  // (p. ej. tras un backfill masivo) en vez de abrir la ficha de cada uno.
+  // El servidor reparte un presupuesto de tiempo entre todos por llamada
+  // (ver leerCarpetaDelContratista) y cada pasada retoma desde el principio
+  // -- a quien ya quedó leído solo le toca listar de nuevo (rápido) -- así
+  // que esto repite la petición hasta que diga que ya terminó con todos.
+  const handleReleerCarpetas = async () => {
+    setError('');
+    setReleyendoCarpetas({ pasada: 1, total: 0 });
+    try {
+      let listo = false;
+      let pasada = 1;
+      while (!listo) {
+        const resultado = await contratacionRequest<{ total: number; procesados: number; listo: boolean }>('POST', {}, {
+          kind: 'contratistaDocumentosGenerales', data: { projectId: Number(projectId) },
+        });
+        listo = resultado.listo;
+        setReleyendoCarpetas(listo ? null : { pasada: ++pasada, total: resultado.total });
+      }
+      setNotice('Se releyeron todas las carpetas de Drive vinculadas.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No fue posible releer las carpetas de Drive.');
+    } finally {
+      setReleyendoCarpetas(null);
+    }
+  };
+
   if (enabledProjectIds === null) {
     return <div className="mx-auto h-8 w-8 animate-spin rounded-full border-2 border-slate-200 border-t-blue-600" />;
   }
@@ -311,6 +339,15 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
             </Dropdown>
             {editable && enCuentas && (
               <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={total === 0} className={secondary}><CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas del mes</button>
+            )}
+            {editable && seccion === 'personal' && user.isAdmin && (
+              <button
+                type="button" onClick={() => void handleReleerCarpetas()} disabled={Boolean(releyendoCarpetas)} title="Lee de una vez la carpeta de Drive de todos los que la tengan vinculada, en vez de uno por uno desde su ficha."
+                className={`${secondary} disabled:opacity-50`}
+              >
+                {releyendoCarpetas ? <Loader2 className="h-4 w-4 animate-spin text-blue-600" /> : <ScanText className="h-4 w-4 text-blue-600" />}
+                {releyendoCarpetas ? `Releyendo carpetas… (pasada ${releyendoCarpetas.pasada})` : 'Releer carpetas de Drive'}
+              </button>
             )}
             {editable && seccion === 'personal' && (
               <>

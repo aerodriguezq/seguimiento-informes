@@ -469,7 +469,7 @@ const DocumentosGeneralesContratista: React.FC<DocumentosGeneralesProps> = ({ co
     setLeyendo(true);
     setError('');
     try {
-      setDocumentos(await contratacionRequest<DocumentoGeneral[]>('POST', { kind: 'contratistaDocumentosGenerales', contratistaId }));
+      setDocumentos(await contratacionRequest<DocumentoGeneral[]>('POST', {}, { kind: 'contratistaDocumentosGenerales', data: { contratistaId } }));
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No fue posible leer la carpeta de Drive.');
     } finally {
