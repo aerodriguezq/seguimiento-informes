@@ -214,6 +214,23 @@ function validarFechasContrato(c: { fechaInicio: string | null; fechaFin: string
   if (c.fechaLiquidacion && c.fechaFin && c.fechaLiquidacion >= c.fechaFin) throw new HttpError(400, 'La liquidación anticipada debe ser antes de la fecha de fin del contrato.');
 }
 
+// No se puede abrir una cuenta nueva mientras tenga una anterior sin
+// radicar: se radican en orden, una por una.
+async function assertSinPendientesAntes(sql: SqlClient, contratistaId: number, periodo: string) {
+  const [pendiente] = (await sql`
+    SELECT TO_CHAR(periodo, 'YYYY-MM') AS periodo FROM cuentas_cobro
+    WHERE contratista_id = ${contratistaId} AND periodo < ${periodo}::date AND estado = 'Pendiente por radicar'
+    ORDER BY periodo LIMIT 1
+  `) as any[];
+  if (pendiente) throw new HttpError(409, `Esta persona todavía tiene sin radicar la cuenta de ${fmtPeriodoEs(pendiente.periodo)}. Radícala antes de abrir una nueva.`);
+}
+
+function fmtPeriodoEs(periodo: string): string {
+  const [y, m] = periodo.split('-');
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  return `${MESES[Number(m) - 1] ?? m} ${y}`;
+}
+
 function parseCuenta(data: any) {
   return {
     estado: parseOption(data?.estado, ESTADOS_CUENTA, 'Pendiente por radicar', 'Estado de la cuenta'),
@@ -431,6 +448,7 @@ export async function handleContratacion(
         const contratistaId = parseId(data.contratistaId, 'El contratista');
         await assertProject(await projectOfContratista(sql, contratistaId));
         const periodo = parsePeriodo(data.periodo);
+        await assertSinPendientesAntes(sql, contratistaId, periodo);
         const c = parseCuentaCompleta(data);
         const [row] = (await sql`
           INSERT INTO cuentas_cobro (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
@@ -536,6 +554,11 @@ export async function handleContratacion(
         WHERE c.proyecto_id = ${projectId}
           AND (c.fecha_inicio IS NULL OR c.fecha_inicio < (${periodo}::date + INTERVAL '1 month'))
           AND (COALESCE(c.fecha_liquidacion, c.fecha_fin) IS NULL OR COALESCE(c.fecha_liquidacion, c.fecha_fin) >= ${periodo}::date)
+          -- Se radican en orden: si todavía tiene una anterior sin radicar, no se le abre esta.
+          AND NOT EXISTS (
+            SELECT 1 FROM cuentas_cobro cc2
+            WHERE cc2.contratista_id = c.contratista_id AND cc2.periodo < ${periodo}::date AND cc2.estado = 'Pendiente por radicar'
+          )
         ON CONFLICT (contratista_id, periodo) DO NOTHING
         RETURNING cuenta_id AS id
       `) as any[];
