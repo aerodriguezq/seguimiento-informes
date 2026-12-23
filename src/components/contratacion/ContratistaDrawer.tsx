@@ -333,7 +333,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           {/* Fuera del formulario: verlos no es una acción de edición, así que
               no debe quedar deshabilitado cuando no se puede editar la ficha. */}
           {!verCuentas && contratista && tab === 'datos' && (
-            <DocumentosGeneralesContratista contratistaId={contratista.id} catalogos={catalogos} canEdit={canEdit} onAutocompletar={aplicarDatosRut} />
+            <DocumentosGeneralesContratista contratistaId={contratista.id} carpetaDrive={contratista.carpetaDrive} catalogos={catalogos} canEdit={canEdit} onAutocompletar={aplicarDatosRut} />
           )}
 
           {!verCuentas && contratista && tab === 'checklist' && (
@@ -429,7 +429,7 @@ const Subseccion: React.FC<{ title: string; children: React.ReactNode }> = ({ ti
 );
 
 interface DocumentoGeneral {
-  cuentaId: string; fileId: string; nombre: string; mimeType: string; tamano: number | null; enlace: string;
+  cuentaId: string | null; fileId: string; nombre: string; mimeType: string; tamano: number | null; enlace: string;
   tipo: string | null; manual: boolean; leido: boolean; error: string; sePuedeVer: boolean;
 }
 
@@ -441,14 +441,16 @@ const esImagen = (mimeType: string) => mimeType.startsWith('image/');
 // cuenta de cobro.
 interface DocumentosGeneralesProps {
   contratistaId: string;
+  carpetaDrive: string;
   catalogos: CatalogosArl | null;
   canEdit: boolean;
   onAutocompletar: (datos: { direccion: string | null; correo: string | null; municipioResidencia: string | null }) => void;
 }
 
-const DocumentosGeneralesContratista: React.FC<DocumentosGeneralesProps> = ({ contratistaId, catalogos, canEdit, onAutocompletar }) => {
+const DocumentosGeneralesContratista: React.FC<DocumentosGeneralesProps> = ({ contratistaId, carpetaDrive, catalogos, canEdit, onAutocompletar }) => {
   const [documentos, setDocumentos] = useState<DocumentoGeneral[] | null>(null);
   const [error, setError] = useState('');
+  const [leyendo, setLeyendo] = useState(false);
   const [abierto, setAbierto] = useState<string | null>(null);
 
   useEffect(() => {
@@ -461,33 +463,63 @@ const DocumentosGeneralesContratista: React.FC<DocumentosGeneralesProps> = ({ co
     return () => { vivo = false; };
   }, [contratistaId]);
 
+  // Para quien todavía no tiene ninguna cuenta vinculada: lee directo de
+  // contratistas.carpeta_drive (ver revisarCarpetaContratista).
+  const leer = async () => {
+    setLeyendo(true);
+    setError('');
+    try {
+      setDocumentos(await contratacionRequest<DocumentoGeneral[]>('POST', { kind: 'contratistaDocumentosGenerales', contratistaId }));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No fue posible leer la carpeta de Drive.');
+    } finally {
+      setLeyendo(false);
+    }
+  };
+
   const doc = documentos?.find((d) => d.fileId === abierto) ?? null;
 
-  if (error) return <p className="mt-3 text-xs text-rose-700" role="alert">{error}</p>;
   if (documentos === null) return <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500"><Loader2 className="h-3.5 w-3.5 animate-spin" /> Cargando documentos generales…</p>;
-  if (documentos.length === 0) return null; // nada vinculado todavía: no hay nada que mostrar aquí
+  if (documentos.length === 0 && !carpetaDrive) return null; // nada vinculado todavía: no hay nada que mostrar aquí
+
+  const botonLeer = canEdit && carpetaDrive && (
+    <button type="button" onClick={leer} disabled={leyendo} className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-0.5 text-[11px]! font-semibold! text-indigo-800 hover:bg-indigo-50 disabled:opacity-50">
+      {leyendo ? <Loader2 className="h-3 w-3 animate-spin" /> : <ScanText className="h-3 w-3" />} {leyendo ? 'Leyendo…' : documentos.length ? 'Releer la carpeta' : 'Leer la carpeta de Drive'}
+    </button>
+  );
 
   return (
     <section className="mt-3 space-y-1.5 border-t border-blue-100 pt-3" aria-label="Documentos generales del contratista">
-      <h4 className="flex items-center gap-1 text-[11px] font-bold uppercase tracking-wider text-indigo-800"><FolderOpen className="h-3.5 w-3.5" /> Documentos generales (cédula, RUT, certificación bancaria…)</h4>
-      <p className="text-[11px] text-slate-500">Vienen de la carpeta de Drive del contratista, comunes a todas sus cuentas de cobro.</p>
-      <ul className="divide-y divide-slate-100 rounded-md border border-indigo-100 bg-indigo-50/40">
-        {documentos.map((d) => (
-          <li key={d.fileId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
-            <button type="button" onClick={() => setAbierto(d.fileId)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs! text-slate-700 hover:text-blue-700" title="Ver documento">
-              {esImagen(d.mimeType) ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
-              <span className="truncate">{d.nombre}</span>
-            </button>
-            {!d.leido && !d.manual
-              ? <span className="inline-flex items-center gap-1 text-[11px] text-slate-500"><Loader2 className="h-3 w-3 animate-spin" /> Por leer</span>
-              : <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800">{d.tipo}{d.manual ? ' ✎' : ''}</span>}
-            {d.error && <span className="basis-full text-[11px] text-amber-700">{d.error}</span>}
-          </li>
-        ))}
-      </ul>
+      <h4 className="flex flex-wrap items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-indigo-800">
+        <span className="flex items-center gap-1"><FolderOpen className="h-3.5 w-3.5" /> Documentos generales (cédula, RUT, certificación bancaria…)</span>
+        {botonLeer}
+      </h4>
+      {error && <p className="text-[11px] text-rose-700" role="alert">{error}</p>}
+      {documentos.length === 0 ? (
+        <p className="text-[11px] text-slate-500">Todavía no se ha leído su carpeta de Drive.</p>
+      ) : (
+        <>
+          <p className="text-[11px] text-slate-500">Vienen de la carpeta de Drive del contratista, comunes a todas sus cuentas de cobro.</p>
+          <ul className="divide-y divide-slate-100 rounded-md border border-indigo-100 bg-indigo-50/40">
+            {documentos.map((d) => (
+              <li key={d.fileId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
+                <button type="button" onClick={() => setAbierto(d.fileId)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs! text-slate-700 hover:text-blue-700" title="Ver documento">
+                  {esImagen(d.mimeType) ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+                  <span className="truncate">{d.nombre}</span>
+                </button>
+                {!d.leido && !d.manual
+                  ? <span className="inline-flex items-center gap-1 text-[11px] text-slate-500"><Loader2 className="h-3 w-3 animate-spin" /> Por leer</span>
+                  : <span className="rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-blue-800">{d.tipo}{d.manual ? ' ✎' : ''}</span>}
+                {d.error && <span className="basis-full text-[11px] text-amber-700">{d.error}</span>}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {doc && (
         <VisorDocumentoGeneral
           doc={doc}
+          contratistaId={contratistaId}
           catalogos={catalogos}
           canEdit={canEdit}
           onAutocompletar={onAutocompletar}
@@ -500,13 +532,14 @@ const DocumentosGeneralesContratista: React.FC<DocumentosGeneralesProps> = ({ co
 
 interface VisorGeneralProps {
   doc: DocumentoGeneral;
+  contratistaId: string;
   catalogos: CatalogosArl | null;
   canEdit: boolean;
   onAutocompletar: (datos: { direccion: string | null; correo: string | null; municipioResidencia: string | null }) => void;
   onClose: () => void;
 }
 
-const VisorDocumentoGeneral: React.FC<VisorGeneralProps> = ({ doc, catalogos, canEdit, onAutocompletar, onClose }) => {
+const VisorDocumentoGeneral: React.FC<VisorGeneralProps> = ({ doc, contratistaId, catalogos, canEdit, onAutocompletar, onClose }) => {
   const [archivo, setArchivo] = useState<{ url: string; tipo: string } | null>(null);
   const [errorArchivo, setErrorArchivo] = useState('');
   const [texto, setTexto] = useState<string | null>(null);
@@ -529,7 +562,10 @@ const VisorDocumentoGeneral: React.FC<VisorGeneralProps> = ({ doc, catalogos, ca
     let objectUrl = '';
     (async () => {
       try {
-        const response = await fetch(`/api/catalogs?${new URLSearchParams({ kind: 'contratacionArchivo', cuentaId: doc.cuentaId, fileId: doc.fileId })}`);
+        const params = doc.cuentaId
+          ? { kind: 'contratacionArchivo', cuentaId: doc.cuentaId, fileId: doc.fileId }
+          : { kind: 'contratistaDocumentoArchivo', contratistaId, fileId: doc.fileId };
+        const response = await fetch(`/api/catalogs?${new URLSearchParams(params)}`);
         if (!response.ok) {
           const payload = await response.json().catch(() => null);
           throw new Error(payload?.errors?.[0] || 'No fue posible abrir el archivo.');
@@ -543,17 +579,20 @@ const VisorDocumentoGeneral: React.FC<VisorGeneralProps> = ({ doc, catalogos, ca
       }
     })();
     return () => { cancelado = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
-  }, [doc.cuentaId, doc.fileId, doc.sePuedeVer]);
+  }, [doc.cuentaId, doc.fileId, doc.sePuedeVer, contratistaId]);
 
   const esRut = doc.tipo === 'RUT';
   // Para el RUT se trae el texto de una vez (no solo al abrir "ver texto
   // reconocido"): hace falta para ofrecer "Usar estos datos" sin un paso extra.
   useEffect(() => {
     if ((!verTexto && !esRut) || texto !== null || !doc.leido) return;
-    contratacionRequest<{ texto: string }>('GET', { kind: 'contratacionDocumentos', cuentaId: doc.cuentaId, fileId: doc.fileId })
+    const params = doc.cuentaId
+      ? { kind: 'contratacionDocumentos', cuentaId: doc.cuentaId, fileId: doc.fileId }
+      : { kind: 'contratistaDocumentosGenerales', contratistaId, fileId: doc.fileId };
+    contratacionRequest<{ texto: string }>('GET', params)
       .then((data) => setTexto(data.texto))
       .catch((e) => setTexto(e instanceof Error ? `(${e.message})` : ''));
-  }, [verTexto, esRut, texto, doc.leido, doc.cuentaId, doc.fileId]);
+  }, [verTexto, esRut, texto, doc.leido, doc.cuentaId, doc.fileId, contratistaId]);
 
   // Al lado izquierdo de la ficha (que queda a la derecha): sin fondo oscuro
   // propio, para poder ver el documento y llenar los datos al mismo tiempo.

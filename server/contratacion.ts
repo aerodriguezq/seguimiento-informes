@@ -26,7 +26,7 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
   'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
-  'contratistaDocumentosGenerales',
+  'contratistaDocumentosGenerales', 'contratistaDocumentoArchivo',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
   'contratistaHistorial', 'contratistaObservacion', 'contratacionCertificado',
   'contratacionArl', 'contratacionArlCampo', 'contratacionNovedadArl', 'arlEmpresa', 'arlAfiliacion',
@@ -983,7 +983,50 @@ export async function handleContratacion(
     if (kind === 'contratistaDocumentosGenerales' && request.method === 'GET') {
       const contratistaId = parseId(request.query.contratistaId, 'El contratista');
       await assertProject(await projectOfContratista(sql, contratistaId));
+      const fileId = text(request.query.fileId);
+      if (fileId) return ok({ texto: await textoDocumentoGeneral(sql, contratistaId, fileId) });
       return ok(await fetchDocumentosGenerales(sql, contratistaId));
+    }
+
+    // Leer (o releer) la carpeta de Drive del contratista -- para quien
+    // todavía no tiene ninguna cuenta vinculada, que si no se queda sin
+    // forma de traer sus generales a Documentos generales.
+    if (kind === 'contratistaDocumentosGenerales' && request.method === 'POST') {
+      const contratistaId = parseId(data.contratistaId, 'El contratista');
+      await assertProject(await projectOfContratista(sql, contratistaId));
+      const [persona] = (await sql`SELECT carpeta_drive AS "carpetaDrive" FROM contratistas WHERE contratista_id = ${contratistaId}`) as any[];
+      const folderId = idDeEnlaceDrive(persona?.carpetaDrive ?? '');
+      if (!folderId) throw new HttpError(400, 'Este contratista no tiene una carpeta de Drive vinculada.');
+      const { token, email } = await cuentaDeGoogleConectada(sql, request);
+      const inicio = Date.now();
+      await revisarCarpetaContratista(sql, contratistaId, folderId, token, email);
+      await leerPendientesContratista(sql, contratistaId, token, inicio);
+      return ok(await fetchDocumentosGenerales(sql, contratistaId));
+    }
+
+    // Verlo (igual que contratacionArchivo, pero validado contra los
+    // generales del contratista en vez de los de una cuenta).
+    if (kind === 'contratistaDocumentoArchivo' && request.method === 'GET') {
+      const contratistaId = parseId(request.query.contratistaId, 'El contratista');
+      await assertProject(await projectOfContratista(sql, contratistaId));
+      const fileId = text(request.query.fileId);
+      if (!(await existeDocumentoGeneral(sql, contratistaId, fileId))) {
+        throw new HttpError(404, 'Ese documento ya no está en la carpeta del contratista.');
+      }
+      const { token } = await cuentaDeGoogleConectada(sql, request);
+      try {
+        const archivo = await metadatos(token, fileId);
+        const { tipo, contenido } = await descargarParaVer(token, archivo);
+        response.setHeader('Content-Type', tipo);
+        response.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(archivo.name)}`);
+        response.setHeader('Cache-Control', 'private, max-age=300');
+        response.setHeader('X-Content-Type-Options', 'nosniff');
+        response.setHeader('Content-Security-Policy', 'sandbox');
+        return response.status(200).send(contenido);
+      } catch (error) {
+        if (error instanceof DriveError && (error.status === 413 || error.status === 415)) throw new HttpError(error.status, error.message);
+        errorDeEnlace(error, '');
+      }
     }
 
     // Importación de la plantilla. Agrega a quien falta y, a quien ya existe,
@@ -1275,24 +1318,35 @@ async function cuentaDeGoogleConectada(sql: SqlClient, request: VercelRequest): 
   }
 }
 
-// Los generales (cédula, RUT, certificación bancaria...) quedan duplicados
-// en cada cuenta vinculada a la misma carpeta padre (ver revisarCarpeta): para
-// la ficha del contratista basta uno por archivo, el que haya avanzado más
-// en la lectura. cuentaId va con cada uno para poder abrirlo (contratacionArchivo
-// y el texto reconocido se piden con cuentaId + fileId, no con el contratista).
+// Los generales (cédula, RUT, certificación bancaria...) pueden venir de dos
+// lados: duplicados en cada cuenta vinculada a la misma carpeta padre (ver
+// revisarCarpeta) o, si el contratista todavía no tiene ninguna cuenta,
+// leídos directamente de su carpeta_drive (ver revisarCarpetaContratista).
+// Si el mismo archivo aparece en los dos lados se prefiere el vinculado a
+// una cuenta (más completo: tiene cedula_encontrada). cuentaId sale null
+// cuando viene del segundo lado -- ahí se abre con contratistaId, no con
+// cuentaId (ver contratistaDocumentoArchivo).
 const fetchDocumentosGenerales = async (sql: SqlClient, contratistaId: number) => {
   const rows = (await sql`
-    SELECT DISTINCT ON (d.file_id)
-      d.cuenta_id AS "cuentaId", d.file_id AS "fileId", d.nombre, d.mime_type AS "mimeType", d.tamano, d.enlace,
-      COALESCE(d.tipo_manual, d.tipo) AS tipo, (d.tipo_manual IS NOT NULL) AS manual, (d.tipo IS NOT NULL) AS leido, d.error
-    FROM cuenta_cobro_documentos d
-    JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
-    WHERE cc.contratista_id = ${contratistaId} AND d.general = TRUE
-    ORDER BY d.file_id, d.leido_en DESC NULLS LAST, d.cuenta_id
+    SELECT DISTINCT ON ("fileId") * FROM (
+      SELECT d.cuenta_id AS "cuentaId", d.file_id AS "fileId", d.nombre, d.mime_type AS "mimeType", d.tamano, d.enlace,
+        COALESCE(d.tipo_manual, d.tipo) AS tipo, (d.tipo_manual IS NOT NULL) AS manual, (d.tipo IS NOT NULL) AS leido, d.error,
+        d.leido_en AS "leidoEn", 1 AS prioridad
+      FROM cuenta_cobro_documentos d
+      JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+      WHERE cc.contratista_id = ${contratistaId} AND d.general = TRUE
+      UNION ALL
+      SELECT NULL AS "cuentaId", d.file_id AS "fileId", d.nombre, d.mime_type AS "mimeType", d.tamano, d.enlace,
+        COALESCE(d.tipo_manual, d.tipo) AS tipo, (d.tipo_manual IS NOT NULL) AS manual, (d.tipo IS NOT NULL) AS leido, d.error,
+        d.leido_en AS "leidoEn", 2 AS prioridad
+      FROM contratista_drive_documentos d
+      WHERE d.contratista_id = ${contratistaId}
+    ) todo
+    ORDER BY "fileId", prioridad, "leidoEn" DESC NULLS LAST
   `) as any[];
   return rows
     .map((row) => ({
-      cuentaId: String(row.cuentaId),
+      cuentaId: row.cuentaId === null ? null : String(row.cuentaId),
       fileId: row.fileId as string,
       nombre: row.nombre as string,
       mimeType: row.mimeType as string,
@@ -1306,6 +1360,87 @@ const fetchDocumentosGenerales = async (sql: SqlClient, contratistaId: number) =
     }))
     .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 };
+
+// Para "Ver texto reconocido" de un documento general: puede estar en
+// cualquiera de los dos lados de fetchDocumentosGenerales.
+async function textoDocumentoGeneral(sql: SqlClient, contratistaId: number, fileId: string): Promise<string> {
+  const [row] = (await sql`
+    SELECT d.texto FROM cuenta_cobro_documentos d JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+    WHERE cc.contratista_id = ${contratistaId} AND d.file_id = ${fileId} AND d.general = TRUE
+    UNION ALL
+    SELECT texto FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND file_id = ${fileId}
+    LIMIT 1
+  `) as any[];
+  if (!row) throw new HttpError(404, 'Ese documento ya no está disponible.');
+  return row.texto as string;
+}
+
+// Para abrirlo (contratistaDocumentoArchivo): solo hace falta confirmar que
+// el archivo es, en efecto, uno de los generales de este contratista.
+async function existeDocumentoGeneral(sql: SqlClient, contratistaId: number, fileId: string): Promise<boolean> {
+  const [row] = (await sql`
+    SELECT 1 FROM cuenta_cobro_documentos d JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+    WHERE cc.contratista_id = ${contratistaId} AND d.file_id = ${fileId} AND d.general = TRUE
+    UNION ALL
+    SELECT 1 FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND file_id = ${fileId}
+    LIMIT 1
+  `) as any[];
+  return Boolean(row);
+}
+
+// Lista (o releer) la carpeta de Drive del contratista -- solo lo suelto
+// directamente ahí (cédula, RUT, certificación bancaria): nivel=2 evita
+// bajar a sus subcarpetas "Cuenta #N", que ya se leen por su propia cuenta.
+async function revisarCarpetaContratista(sql: SqlClient, contratistaId: number, folderId: string, token: string, email: string) {
+  const archivos = await listarArchivos(token, folderId, 2).catch((error) => errorDeEnlace(error, email));
+  const existentes = new Map(((await sql`SELECT file_id, modificado FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId}`) as any[])
+    .map((row) => [row.file_id as string, row.modificado as string]));
+  for (const a of archivos) {
+    const tamano = a.size ? Number(a.size) : null;
+    const modificado = a.modifiedTime ?? '';
+    if (!existentes.has(a.id)) {
+      await sql`
+        INSERT INTO contratista_drive_documentos (contratista_id, file_id, nombre, mime_type, tamano, modificado, enlace)
+        VALUES (${contratistaId}, ${a.id}, ${a.name}, ${a.mimeType}, ${tamano}, ${modificado}, ${a.webViewLink ?? ''})
+        ON CONFLICT DO NOTHING
+      `;
+    } else if (existentes.get(a.id) !== modificado) {
+      await sql`
+        UPDATE contratista_drive_documentos SET nombre = ${a.name}, mime_type = ${a.mimeType}, tamano = ${tamano}, modificado = ${modificado},
+          enlace = ${a.webViewLink ?? ''}, tipo = NULL, texto = '', error = '', leido_en = NULL
+        WHERE contratista_id = ${contratistaId} AND file_id = ${a.id}
+      `;
+    }
+  }
+  const vigentes = new Set(archivos.map((a) => a.id));
+  for (const fileId of existentes.keys()) {
+    if (!vigentes.has(fileId)) await sql`DELETE FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND file_id = ${fileId}`;
+  }
+}
+
+async function leerPendientesContratista(sql: SqlClient, contratistaId: number, token: string, inicio: number) {
+  const pendientes = (await sql`
+    SELECT file_id, nombre, mime_type FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND tipo IS NULL ORDER BY nombre
+  `) as any[];
+  for (const doc of pendientes) {
+    if (Date.now() - inicio > PRESUPUESTO_LECTURA_MS) break;
+    try {
+      if (!sePuedeLeer(doc.mime_type)) throw new DriveError(415, 'Este formato no se puede leer. Súbelo como PDF o imagen.');
+      const texto = await extraerTexto(token, { id: doc.file_id, name: doc.nombre, mimeType: doc.mime_type });
+      await sql`
+        UPDATE contratista_drive_documentos SET tipo = ${texto ? clasificarDocumento(texto, doc.nombre) : SIN_IDENTIFICAR}, texto = ${texto},
+          error = ${texto ? '' : 'Google no encontró texto en el archivo.'}, leido_en = NOW()
+        WHERE contratista_id = ${contratistaId} AND file_id = ${doc.file_id}
+      `;
+    } catch (error) {
+      if (error instanceof DriveError && error.status === 401) errorDeEnlace(error, '');
+      await sql`
+        UPDATE contratista_drive_documentos SET tipo = ${SIN_IDENTIFICAR}, texto = '', error = ${mensajeDeLectura(error)}, leido_en = NOW()
+        WHERE contratista_id = ${contratistaId} AND file_id = ${doc.file_id}
+      `;
+    }
+  }
+}
 
 const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
   const [vinculo] = (await sql`
