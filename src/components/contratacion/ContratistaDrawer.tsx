@@ -14,6 +14,7 @@ import { CHECKLIST_CONTRATISTA, Contratista, CuentaCobro, DOCUMENTOS_OPCIONES, c
 import { AFPS_ARL, SEXOS_ARL, TIPOS_DOCUMENTO_ARL } from '../../../server/contratacion-arl';
 import { MunicipioSelect } from './ArlPanel';
 import { CatalogosArl, cargarPlantilla } from './plantillaArl';
+import { datosDeRut } from './rut';
 
 const EMPTY_PERSONA = {
   nombres: '', apellidos: '', cedula: '', tipoDocumento: '', celular: '', celular2: '', cargo: '', municipio: '', eps: '', fechaExpedicionCedula: '', honorarios: '',
@@ -82,6 +83,16 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
     setIsDirty(true);
     setNotice('');
     setForm((prev) => ({ ...prev, [key]: value }));
+  };
+
+  // Lo que el RUT trae y acá no se pudo leer, se deja como estaba: no se
+  // adivina y no se borra lo que ya había (ver datosDeRut).
+  const aplicarDatosRut = (datos: { direccion: string | null; correo: string | null; municipioResidencia: string | null }) => {
+    const campos = Object.entries(datos).filter(([, v]) => v !== null) as [keyof PersonaForm, string][];
+    if (!campos.length) { setNotice('El RUT no trajo ningún dato nuevo que no se pudiera leer ya.'); return; }
+    setIsDirty(true);
+    setForm((prev) => ({ ...prev, ...Object.fromEntries(campos) }));
+    setNotice(`Se aplicaron ${campos.length} dato(s) del RUT. Revísalos y guarda.`);
   };
 
   const handleClose = () => {
@@ -286,7 +297,9 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
 
           {/* Fuera del formulario: verlos no es una acción de edición, así que
               no debe quedar deshabilitado cuando no se puede editar la ficha. */}
-          {!verCuentas && contratista && tab === 'datos' && <DocumentosGeneralesContratista contratistaId={contratista.id} />}
+          {!verCuentas && contratista && tab === 'datos' && (
+            <DocumentosGeneralesContratista contratistaId={contratista.id} catalogos={catalogos} canEdit={canEdit} onAutocompletar={aplicarDatosRut} />
+          )}
 
           {!verCuentas && contratista && tab === 'checklist' && (
             <>
@@ -389,7 +402,14 @@ const esImagen = (mimeType: string) => mimeType.startsWith('image/');
 // contratista (viven en su carpeta de Drive, no en la de una cuenta en
 // particular): se ven aquí, desde su ficha, sin tener que entrar a ninguna
 // cuenta de cobro.
-const DocumentosGeneralesContratista: React.FC<{ contratistaId: string }> = ({ contratistaId }) => {
+interface DocumentosGeneralesProps {
+  contratistaId: string;
+  catalogos: CatalogosArl | null;
+  canEdit: boolean;
+  onAutocompletar: (datos: { direccion: string | null; correo: string | null; municipioResidencia: string | null }) => void;
+}
+
+const DocumentosGeneralesContratista: React.FC<DocumentosGeneralesProps> = ({ contratistaId, catalogos, canEdit, onAutocompletar }) => {
   const [documentos, setDocumentos] = useState<DocumentoGeneral[] | null>(null);
   const [error, setError] = useState('');
   const [abierto, setAbierto] = useState<string | null>(null);
@@ -428,12 +448,28 @@ const DocumentosGeneralesContratista: React.FC<{ contratistaId: string }> = ({ c
           </li>
         ))}
       </ul>
-      {doc && <VisorDocumentoGeneral doc={doc} onClose={() => setAbierto(null)} />}
+      {doc && (
+        <VisorDocumentoGeneral
+          doc={doc}
+          catalogos={catalogos}
+          canEdit={canEdit}
+          onAutocompletar={onAutocompletar}
+          onClose={() => setAbierto(null)}
+        />
+      )}
     </section>
   );
 };
 
-const VisorDocumentoGeneral: React.FC<{ doc: DocumentoGeneral; onClose: () => void }> = ({ doc, onClose }) => {
+interface VisorGeneralProps {
+  doc: DocumentoGeneral;
+  catalogos: CatalogosArl | null;
+  canEdit: boolean;
+  onAutocompletar: (datos: { direccion: string | null; correo: string | null; municipioResidencia: string | null }) => void;
+  onClose: () => void;
+}
+
+const VisorDocumentoGeneral: React.FC<VisorGeneralProps> = ({ doc, catalogos, canEdit, onAutocompletar, onClose }) => {
   const [archivo, setArchivo] = useState<{ url: string; tipo: string } | null>(null);
   const [errorArchivo, setErrorArchivo] = useState('');
   const [texto, setTexto] = useState<string | null>(null);
@@ -472,12 +508,15 @@ const VisorDocumentoGeneral: React.FC<{ doc: DocumentoGeneral; onClose: () => vo
     return () => { cancelado = true; if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [doc.cuentaId, doc.fileId, doc.sePuedeVer]);
 
+  const esRut = doc.tipo === 'RUT';
+  // Para el RUT se trae el texto de una vez (no solo al abrir "ver texto
+  // reconocido"): hace falta para ofrecer "Usar estos datos" sin un paso extra.
   useEffect(() => {
-    if (!verTexto || texto !== null || !doc.leido) return;
+    if ((!verTexto && !esRut) || texto !== null || !doc.leido) return;
     contratacionRequest<{ texto: string }>('GET', { kind: 'contratacionDocumentos', cuentaId: doc.cuentaId, fileId: doc.fileId })
       .then((data) => setTexto(data.texto))
       .catch((e) => setTexto(e instanceof Error ? `(${e.message})` : ''));
-  }, [verTexto, texto, doc.leido, doc.cuentaId, doc.fileId]);
+  }, [verTexto, esRut, texto, doc.leido, doc.cuentaId, doc.fileId]);
 
   // Al lado izquierdo de la ficha (que queda a la derecha): sin fondo oscuro
   // propio, para poder ver el documento y llenar los datos al mismo tiempo.
@@ -485,6 +524,17 @@ const VisorDocumentoGeneral: React.FC<{ doc: DocumentoGeneral; onClose: () => vo
     <div className="fixed inset-y-0 left-0 z-[60] flex h-full w-full max-w-xl flex-col overflow-hidden border-r border-slate-200 bg-white shadow-2xl" role="dialog" aria-modal="true" aria-label={doc.nombre}>
       <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
         <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800" title={doc.nombre}>{doc.nombre}</h3>
+        {esRut && canEdit && (
+          <button
+            type="button"
+            onClick={() => catalogos && texto && onAutocompletar(datosDeRut(texto, catalogos))}
+            disabled={!catalogos || texto === null}
+            title="Dirección, correo y municipio de residencia, tomados del RUT"
+            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2 py-1 text-[11px]! font-semibold! text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+          >
+            <ScanText className="h-3 w-3" /> {texto === null ? 'Leyendo el RUT…' : 'Usar estos datos'}
+          </button>
+        )}
         {doc.enlace && <a href={doc.enlace} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50"><ExternalLink className="h-3 w-3" /> Abrir en Drive</a>}
         <button ref={cerrarRef} type="button" onClick={onClose} aria-label="Cerrar visor" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100"><X className="h-4 w-4" /></button>
       </header>
