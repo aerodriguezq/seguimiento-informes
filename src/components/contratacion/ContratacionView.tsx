@@ -15,6 +15,10 @@ import { avanceChecklist, cuentasPrevistas } from './ChecklistContratista';
 import { ImportContratacionModal } from './ImportContratacionModal';
 import { ArlPanel } from './ArlPanel';
 import { ListaDesplegable, Opcion, aOpciones } from '../common/ListaDesplegable';
+import { SemaforoTramite } from './SemaforoTramite';
+import {
+  Tramite, masAtrasado, observacionesArl, otrasObservaciones, pesoAtraso, tramiteArl, tramiteCuenta, tramiteDocumentos, tramiteJuridica, tramiteSubsanacion,
+} from './semaforo';
 import { Dropdown, MENU_ITEM, Pendiente, PendientesBell, Seccion } from './ContratacionShell';
 
 interface ContratacionViewProps {
@@ -35,15 +39,18 @@ const TH = 'whitespace-nowrap border-y border-blue-100 px-2 py-2.5 text-left tex
 const TD = 'border-b border-blue-50 px-2 py-1.5 align-middle text-[12px] text-[#1b2f57]';
 
 // Lo que la campana avisa; elegir uno filtra la tabla a esas personas. Se
-// evalúa sobre la última cuenta de cada persona.
-const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Contratista) => boolean }[] = [
-  { key: 'devueltas', label: 'Cuentas devueltas por corregir', seccion: 'cuentas', test: (c) => c.cuentas[0]?.estado === 'Devuelta con observaciones' },
+// evalúa sobre la última cuenta de cada persona. `tramite` es el que mide el
+// semáforo; los que no lo tienen solo se cuentan.
+const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Contratista) => boolean; tramite?: (c: Contratista, hoy: string) => Tramite | null }[] = [
+  { key: 'devueltas', label: 'Cuentas devueltas por corregir', seccion: 'cuentas', test: (c) => c.cuentas[0]?.estado === 'Devuelta con observaciones', tramite: (c, hoy) => tramiteCuenta(c.cuentas[0], hoy) },
   { key: 'incompletas', label: 'Cuentas con datos por completar', seccion: 'cuentas', test: (c) => Boolean(c.cuentas[0] && camposFaltantes(c.cuentas[0]).length > 0) },
   { key: 'sinCuenta', label: 'Personas sin cuenta de cobro', seccion: 'cuentas', test: (c) => c.cuentas.length === 0 },
-  { key: 'documentos', label: 'Documentos incompletos', seccion: 'personal', test: (c) => c.documentosCompletos !== 'Sí' },
-  { key: 'contrato', label: 'En jurídica, sin contrato recibido', seccion: 'personal', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato) },
+  { key: 'documentos', label: 'Documentos incompletos', seccion: 'personal', test: (c) => c.documentosCompletos !== 'Sí', tramite: tramiteDocumentos },
+  { key: 'subsanar', label: 'Observaciones por subsanar', seccion: 'personal', test: (c) => otrasObservaciones(c).length > 0, tramite: (c, hoy) => tramiteSubsanacion(otrasObservaciones(c), hoy) },
+  { key: 'contrato', label: 'En jurídica, sin contrato recibido', seccion: 'personal', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato), tramite: tramiteJuridica },
   { key: 'cedula', label: 'Personas sin cédula', seccion: 'personal', test: (c) => !c.cedula },
-  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'arl', test: (c) => !c.checklist?.arl },
+  { key: 'arlSubsanar', label: 'ARL por subsanar', seccion: 'arl', test: (c) => observacionesArl(c).length > 0, tramite: (c, hoy) => tramiteSubsanacion(observacionesArl(c), hoy) },
+  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'arl', test: (c) => !c.checklist?.arl, tramite: tramiteArl },
   { key: 'checklist', label: 'Checklist incompleto', seccion: 'personal', test: (c) => avanceChecklist(c) < CHECKLIST_CONTRATISTA.length },
 ];
 
@@ -66,6 +73,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [estado, setEstado] = useState('');
   const [periodo, setPeriodo] = useState(''); // '' = la más reciente de cada persona
   const [pendiente, setPendiente] = useState('');
+  const [orden, setOrden] = useState<'atraso' | 'lista'>('atraso');
   const [page, setPage] = useState(1);
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<{ id: string | null; cuenta?: CuentaDraft; notice?: string; tab?: FichaTab } | null>(null);
@@ -115,7 +123,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     setPendiente((prev) => (PENDIENTES.find((p) => p.key === prev)?.seccion === seccion ? prev : ''));
   }, [seccion]);
 
-  useEffect(() => setPage(1), [seccion, search, cargo, municipio, documentos, estado, periodo, pendiente]);
+  useEffect(() => setPage(1), [seccion, search, cargo, municipio, documentos, estado, periodo, pendiente, orden]);
 
   const all = contratistas ?? [];
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
@@ -147,12 +155,28 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     const cuenta = cuentaVisible(c, periodo);
     return cuenta !== null && camposFaltantes(cuenta).length > 0;
   }).length;
-  const pendientes: Pendiente[] = PENDIENTES.map(({ key, label, test }) => ({ key, label, count: all.filter(test).length })).filter((p) => p.count > 0);
+  const hoy = todayIso();
+  const pendientes: Pendiente[] = PENDIENTES
+    .filter((p) => p.seccion !== 'arl' || canView('arl'))
+    .map(({ key, label, test, tramite }) => {
+      const personas = all.filter(test);
+      return { key, label, count: personas.length, enRojo: tramite ? personas.filter((c) => tramite(c, hoy)?.color === 'rojo').length : 0 };
+    })
+    .filter((p) => p.count > 0);
+
+  // Con un pendiente elegido manda ese trámite; si no, el más atrasado de los
+  // que se ven en la sección. Exportar conserva el orden de la lista.
+  const atrasoDe = (c: Contratista) => pesoAtraso(
+    pendienteActivo?.tramite ? pendienteActivo.tramite(c, hoy)
+      : enCuentas ? tramiteCuenta(cuentaVisible(c, periodo), hoy)
+      : masAtrasado([tramiteDocumentos(c, hoy), tramiteJuridica(c, hoy), tramiteArl(c, hoy), tramiteSubsanacion(c.observacionesPendientes, hoy)]));
+  const ordenados = orden === 'lista' ? visible
+    : visible.map((c) => ({ c, atraso: atrasoDe(c) })).sort((a, b) => b.atraso - a.atraso).map(({ c }) => c);
 
   const pages = Math.max(1, Math.ceil(visible.length / POR_PAGINA));
   const currentPage = Math.min(page, pages); // al eliminar o filtrar puede quedar fuera de rango
   const offset = (currentPage - 1) * POR_PAGINA;
-  const rows = visible.slice(offset, offset + POR_PAGINA);
+  const rows = ordenados.slice(offset, offset + POR_PAGINA);
   const firstPage = Math.max(1, Math.min(currentPage - 2, pages - 4));
   const pageNumbers = Array.from({ length: Math.min(5, pages) }, (_, i) => firstPage + i);
 
@@ -382,6 +406,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           ) : (
             <FilterSelect label="Mes" value={periodo} onChange={(v) => { setPeriodo(v); setEstado(''); }} opciones={[{ value: '', label: 'Última cuenta' }, ...periodos.map((p) => ({ value: p, label: fmtPeriodo(p) }))]} />
           )}
+          <FilterSelect label="Orden" value={orden} onChange={(v) => setOrden(v === 'lista' ? 'lista' : 'atraso')} opciones={[{ value: 'atraso', label: 'Más atrasados primero' }, { value: 'lista', label: 'Orden de la lista' }]} />
           {pendienteActivo && (
             <button type="button" onClick={() => setPendiente('')} aria-label={`Quitar filtro ${pendienteActivo.label}`} className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs! font-semibold! text-red-700 hover:bg-red-100">{pendienteActivo.label} <X className="h-3.5 w-3.5" /></button>
           )}
@@ -465,14 +490,15 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           <td className={TD}>
                             <PillSelect label={`Documentos completos de ${fullName(c)}`} value={c.documentosCompletos} options={DOCUMENTOS_OPCIONES} style={DOCUMENTOS_STYLE} disabled={!editable || savingId !== null}
                               onChange={(next) => void quickSave(c.id, { kind: 'contratista', id: Number(c.id), data: { documentosCompletos: next } })} />
+                            <Semaforo tramite={tramiteDocumentos(c, hoy)} />
                           </td>
-                          <td className={TD}>{fmtDate(c.fechaSolicitudJuridica)}</td>
+                          <td className={TD}>{fmtDate(c.fechaSolicitudJuridica)}<Semaforo tramite={tramiteJuridica(c, hoy)} /></td>
                           <td className={TD}>{fmtDate(c.fechaRecepcionContrato)}</td>
                           <td className={`${TD} whitespace-nowrap`}>{c.numeroContrato || '—'}</td>
                           <td className={TD}>{fmtDate(c.fechaInicio)}</td>
-                          <td className={TD}><ResumenChecklist contratista={c} onOpen={() => setDrawer({ id: c.id, tab: 'checklist' })} /></td>
+                          <td className={TD}><ResumenChecklist contratista={c} onOpen={() => setDrawer({ id: c.id, tab: 'checklist' })} /><Semaforo tramite={tramiteArl(c, hoy)} prefijo="ARL" /></td>
                           <td className={`${TD} whitespace-nowrap`}><ConteoCuentas contratista={c} /></td>
-                          <td className={TD}><Clamp text={c.observaciones} /></td>
+                          <td className={TD}><Clamp text={c.observaciones} /><Semaforo tramite={tramiteSubsanacion(c.observacionesPendientes, hoy)} prefijo="Por subsanar" /></td>
                         </>
                       ) : cuenta ? (
                         <>
@@ -482,7 +508,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                             <Faltantes cuenta={cuenta} onOpen={() => openRow(c)} />
                           </td>
                           <td className={TD}>{fmtDate(cuenta.fechaRecepcion)}</td>
-                          <td className={TD}>{fmtDate(cuenta.fechaDevolucion)}</td>
+                          <td className={TD}>{fmtDate(cuenta.fechaDevolucion)}<Semaforo tramite={tramiteCuenta(cuenta, hoy)} /></td>
                           <td className={TD}><Clamp text={cuenta.motivoDevolucion} /></td>
                           <td className={TD}>{fmtDate(cuenta.fechaRecepcionCorregida)}</td>
                           <td className={TD}>{fmtDate(cuenta.fechaAprobacionEjecucion)}</td>
@@ -599,6 +625,11 @@ const PillSelect: React.FC<{
 }> = ({ label, value, options, style, disabled, onChange }) => (
   <ListaDesplegable label={label} value={value} opciones={aOpciones(options)} disabled={disabled} onChange={onChange}
     className={`max-w-52 whitespace-nowrap rounded-xl border py-1 pl-3 pr-2 text-[11px]! font-semibold! outline-none ${style[value] ?? ''}`} />
+);
+
+// Debajo del dato de la celda.
+const Semaforo: React.FC<{ tramite: Tramite | null; prefijo?: string }> = ({ tramite, prefijo }) => (
+  tramite ? <div className="mt-1"><SemaforoTramite tramite={tramite} prefijo={prefijo} /></div> : null
 );
 
 const Faltantes: React.FC<{ cuenta: CuentaCobro; onOpen: () => void }> = ({ cuenta, onOpen }) => {

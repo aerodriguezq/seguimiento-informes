@@ -39,6 +39,15 @@ export interface Devolucion {
   registradaEn: string | null;
 }
 
+// Observación del proceso de contratación que sigue sin subsanar.
+export interface ObservacionPendiente {
+  id: string;
+  texto: string;
+  documentos: { key: string; label: string; nota: string }[];
+  autor: string;
+  fecha: string; // "YYYY-MM-DD HH:MM", hora de Bogotá
+}
+
 // Los datos de la plantilla ARL (DatosArl) vienen sueltos, como el resto de la ficha.
 export interface Contratista extends DatosArl {
   id: string;
@@ -66,6 +75,7 @@ export interface Contratista extends DatosArl {
   observaciones: string;
   carpetaDrive: string; // enlace a su carpeta de Drive (Cuenta #N y documentos generales)
   checklist: Partial<Record<ChecklistKey, PuntoChecklist>>; // los puntos sin marcar no vienen
+  observacionesPendientes: ObservacionPendiente[]; // de la más antigua a la más reciente
   cuentas: CuentaCobro[]; // de la más reciente a la más antigua
 }
 
@@ -123,6 +133,9 @@ export function fmtDate(iso: string | null): string {
   const [y, m, d] = iso.split('-');
   return `${d}/${m}/${y}`;
 }
+
+// "2026-12-04 10:51" → "04/12/2026 10:51"
+export const fmtMomento = (fecha: string) => `${fmtDate(fecha.slice(0, 10))} ${fecha.slice(11)}`;
 
 const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 

@@ -49,3 +49,17 @@ Si fecha, mes, año o texto de mes no coinciden, el sistema debe marcar la incon
 ## RB-009 IBC de la planilla del contratista
 
 En cada cuenta de cobro, el IBC pagado en la planilla de seguridad social se compara con el que exige el contrato de prestación de servicios: base mínima del 40% de los honorarios mensuales sin IVA, nunca menor a 1 SMMLV ni mayor a 25 SMMLV, proporcional a los días cuando el contrato empieza o termina dentro del mes del período de cotización (Ley 2277 de 2022, art. 89). Si el IBC pagado es menor (más de $1.000 de diferencia), la planilla queda para corregir; si es igual o mayor, está bien, porque es una base mínima y el contratista puede cotizar por otros ingresos. Los SMMLV por año están en `server/contratacion-ibc.ts`; el de 2027 es provisional hasta que salga el decreto.
+
+## RB-010 Semáforo de trámites de Contratación
+
+Cada trámite abierto muestra los días hábiles que lleva: hasta 1 verde, 2 amarillo, 3 o más rojo. El día de inicio no cuenta. No cuentan sábados, domingos ni festivos de Colombia, que se calculan para cualquier año (Ley 51 de 1983) en `src/components/contratacion/semaforo.ts`; solo hay que cambiarlos si una ley cambia los festivos.
+
+| Trámite | Empieza | Se detiene |
+|---|---|---|
+| Documentos completos | Solicitud de documentos | "Documentos completos" en Sí |
+| Contrato en jurídica | Solicitud a jurídica | Recepción del contrato |
+| Afiliación a la ARL | Recepción del contrato | ARL marcada en el checklist |
+| Subsanación | Fecha de la observación | Se registra la subsanación |
+| Cuenta devuelta | Fecha de devolución | Se recibe corregida |
+
+Si falta la fecha de inicio dice "Sin fecha", en gris. Cuando Positiva devuelve una afiliación, quien afilia escribe el motivo en la sección ARL y queda como observación por subsanar. Confirmar la afiliación no cierra esa observación: solo la cierra registrar la subsanación.
