@@ -64,6 +64,7 @@ export interface Contratista extends DatosArl {
   fechaLiquidacion: string | null; // si el contrato se liquida antes de la fecha de fin
   motivoLiquidacion: string;
   observaciones: string;
+  carpetaDrive: string; // enlace a su carpeta de Drive (Cuenta #N y documentos generales)
   checklist: Partial<Record<ChecklistKey, PuntoChecklist>>; // los puntos sin marcar no vienen
   cuentas: CuentaCobro[]; // de la más reciente a la más antigua
 }

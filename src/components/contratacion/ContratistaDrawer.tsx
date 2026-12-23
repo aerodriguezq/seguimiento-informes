@@ -20,7 +20,7 @@ const EMPTY_PERSONA = {
   nombres: '', apellidos: '', cedula: '', tipoDocumento: '', celular: '', celular2: '', cargo: '', municipio: '', eps: '', fechaExpedicionCedula: '', honorarios: '',
   fechaNacimiento: '', sexo: '', correo: '', direccion: '', municipioResidencia: '', afp: '', actividadEconomica: '',
   fechaSolicitudDocumentos: '', documentosCompletos: 'Pendiente', fechaSolicitudJuridica: '', fechaRecepcionContrato: '',
-  numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '',
+  numeroContrato: '', fechaInicio: '', fechaFin: '', fechaLiquidacion: '', motivoLiquidacion: '', carpetaDrive: '',
 };
 type PersonaForm = typeof EMPTY_PERSONA;
 
@@ -242,6 +242,27 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     {catalogos ? (
                       <MunicipioSelect value={form.municipioResidencia} catalogos={catalogos} disabled={false} onChange={set('municipioResidencia')} label="Municipio de residencia" />
                     ) : <input disabled placeholder="Cargando municipios…" className={INPUT} />}
+                  </Field>
+                  <Field label="Carpeta de Drive (sus documentos y cuentas de cobro)" wide>
+                    <div className="flex gap-2">
+                      <input
+                        value={form.carpetaDrive}
+                        onChange={(e) => set('carpetaDrive')(e.target.value)}
+                        placeholder="https://drive.google.com/drive/folders/…"
+                        className={INPUT}
+                      />
+                      {form.carpetaDrive && (
+                        <a
+                          href={form.carpetaDrive}
+                          target="_blank"
+                          rel="noreferrer"
+                          title="Abrir la carpeta en Drive"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs! font-semibold! text-slate-700 hover:bg-slate-50"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" /> Abrir
+                        </a>
+                      )}
+                    </div>
                   </Field>
                 </Subseccion>
 

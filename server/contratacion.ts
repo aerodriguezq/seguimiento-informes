@@ -88,6 +88,16 @@ function parseOption(value: unknown, options: readonly string[], fallback: strin
 const normalizeCedula = (value: unknown) => text(value).replace(/[.\s]/g, '');
 const normalizeName = (nombres: unknown, apellidos: unknown) => normalizeText(`${text(nombres)} ${text(apellidos)}`);
 
+// Se guarda normalizado (siempre como enlace de carpeta), para que no
+// importe si lo que se pegó trae parámetros extra como "?usp=sharing".
+function parseCarpetaDrive(value: unknown): string {
+  const raw = text(value);
+  if (!raw) return '';
+  const id = idDeEnlaceDrive(raw);
+  if (!id) throw new HttpError(400, 'La carpeta de Drive no es un enlace válido (https://drive.google.com/drive/folders/…).');
+  return `https://drive.google.com/drive/folders/${id}`;
+}
+
 function parseContratista(data: any) {
   const nombres = text(data?.nombres);
   if (!nombres) throw new HttpError(400, 'Los nombres son obligatorios.');
@@ -112,6 +122,7 @@ function parseContratista(data: any) {
     fechaLiquidacion: parseDate(data?.fechaLiquidacion, 'Liquidación anticipada'),
     motivoLiquidacion: text(data?.motivoLiquidacion),
     observaciones: text(data?.observaciones),
+    carpetaDrive: parseCarpetaDrive(data?.carpetaDrive),
     datosArl: parseDatosArl(data),
   };
 }
@@ -242,6 +253,7 @@ const fetchContratistas = (sql: SqlClient, projectId: number, id: number | null 
     TO_CHAR(fecha_liquidacion, 'YYYY-MM-DD') AS "fechaLiquidacion",
     motivo_liquidacion AS "motivoLiquidacion",
     observaciones,
+    carpeta_drive AS "carpetaDrive",
     datos_arl AS "datosArl",
     -- Cada punto marcado, con el nombre de quien lo marcó.
     (SELECT COALESCE(jsonb_object_agg(e.key, e.value || jsonb_build_object('nombre', COALESCE(u.nombre, ''))), '{}'::jsonb)
@@ -363,11 +375,11 @@ export async function handleContratacion(
           INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, eps,
             fecha_expedicion_cedula, honorarios_mensuales,
             fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio,
-            fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones, datos_arl)
+            fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones, carpeta_drive, datos_arl)
           SELECT ${projectId}::bigint, COALESCE(MAX(numero), 0) + 1, ${c.nombres}, ${c.apellidos}, ${c.cedula}, ${c.celular}, ${c.celular2},
             ${c.cargo}, ${c.municipio}, ${c.eps}, ${c.fechaExpedicionCedula}::date, ${c.honorarios}::numeric, ${c.fechaSolicitudDocumentos}::date, ${c.documentosCompletos},
             ${c.fechaSolicitudJuridica}::date, ${c.fechaRecepcionContrato}::date, ${c.numeroContrato}, ${c.fechaInicio}::date,
-            ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}, ${JSON.stringify(c.datosArl)}::jsonb
+            ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}, ${c.carpetaDrive}, ${JSON.stringify(c.datosArl)}::jsonb
           FROM contratistas WHERE proyecto_id = ${projectId}::bigint
           RETURNING contratista_id AS id
         `) as any[];
@@ -397,7 +409,7 @@ export async function handleContratacion(
             fecha_solicitud_juridica = ${c.fechaSolicitudJuridica}::date, fecha_recepcion_contrato = ${c.fechaRecepcionContrato}::date,
             numero_contrato = ${c.numeroContrato}, fecha_inicio = ${c.fechaInicio}::date,
             fecha_fin = ${c.fechaFin}::date, fecha_liquidacion = ${c.fechaLiquidacion}::date, motivo_liquidacion = ${c.motivoLiquidacion},
-            observaciones = ${c.observaciones}, datos_arl = ${JSON.stringify(c.datosArl)}::jsonb, updated_at = NOW()
+            observaciones = ${c.observaciones}, carpeta_drive = ${c.carpetaDrive}, datos_arl = ${JSON.stringify(c.datosArl)}::jsonb, updated_at = NOW()
           WHERE contratista_id = ${id}
         `;
         // Si cambiaron las fechas del contrato (prórroga, terminación
