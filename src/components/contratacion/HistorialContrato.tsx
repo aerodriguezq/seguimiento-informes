@@ -10,6 +10,7 @@ const ETIQUETA: Record<string, string> = {
   fechaFin: 'Fecha de fin',
   fechaLiquidacion: 'Liquidación anticipada',
   motivoLiquidacion: 'Motivo de la liquidación anticipada',
+  carpetaDrive: 'Carpeta de Drive',
 };
 
 const fmtValor = (campo: string, valor: string | null) => {
