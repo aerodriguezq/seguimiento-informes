@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUp, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
+  ArrowUp, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
   Info, Loader2, Pencil, Plus, ScanText, Scale, Search, ShieldCheck, Trash2, Upload, User, Users, X, type LucideIcon,
 } from 'lucide-react';
 import { Project } from '../../types';
@@ -70,8 +70,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<{ id: string | null; cuenta?: CuentaDraft; notice?: string; tab?: FichaTab } | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [isGenerateOpen, setIsGenerateOpen] = useState(false);
-  const [generatePeriodo, setGeneratePeriodo] = useState(todayIso().slice(0, 7));
   const [releyendoCarpetas, setReleyendoCarpetas] = useState<{ pasada: number; total: number } | null>(null);
 
   // Descarta respuestas de un proyecto que ya no es el que está en pantalla.
@@ -111,7 +109,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   // Cambiar de sección cierra la ficha y suelta el filtro de la otra.
   useEffect(() => {
     setDrawer(null);
-    setIsGenerateOpen(false);
     setNotice('');
     setPendiente((prev) => (PENDIENTES.find((p) => p.key === prev)?.seccion === seccion ? prev : ''));
   }, [seccion]);
@@ -122,7 +119,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const cargos = useMemo(() => unique(all.map((c) => c.cargo)), [contratistas]);
   const municipios = useMemo(() => unique(all.map((c) => c.municipio)), [contratistas]);
-  const periodos = useMemo(() => unique(all.flatMap((c) => c.cuentas.map((cuenta) => cuenta.periodo))).reverse(), [contratistas]);
 
   const estadoDe = (c: Contratista) => cuentaVisible(c, periodo)?.estado ?? SIN_CUENTA;
   const pendienteActivo = PENDIENTES.find((p) => p.key === pendiente && p.seccion === seccion);
@@ -238,29 +234,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     openRow(c);
   };
 
-  const handleGenerate = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSavingId('generate');
-    setError('');
-    try {
-      const { created } = await contratacionRequest<{ created: number }>('POST', {}, {
-        kind: 'contratacionGenerar',
-        data: { projectId: Number(projectId), periodo: generatePeriodo },
-      });
-      await load();
-      setIsGenerateOpen(false);
-      setEstado('');
-      if (created > 0) setPeriodo(generatePeriodo);
-      setNotice(created > 0
-        ? `Se abrieron ${created} cuenta(s) de ${fmtPeriodo(generatePeriodo)} como "Pendiente por radicar".`
-        : `No había cuentas por abrir en ${fmtPeriodo(generatePeriodo)}.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible abrir las cuentas del mes.');
-    } finally {
-      setSavingId(null);
-    }
-  };
-
   const handleExport = async (personas: Contratista[]) => {
     try {
       await exportarExcel(personas, periodo, currentProject?.name ?? 'proyecto');
@@ -337,15 +310,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                 </>
               )}
             </Dropdown>
-            {editable && enCuentas && (
-              <button
-                type="button"
-                onClick={() => setIsGenerateOpen((v) => { if (!v && periodo) setGeneratePeriodo(periodo); return !v; })}
-                disabled={total === 0} className={secondary}
-              >
-                <CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas de {fmtPeriodo(generatePeriodo)}
-              </button>
-            )}
             {editable && seccion === 'personal' && user.isAdmin && (
               <button
                 type="button" onClick={() => void handleReleerCarpetas()} disabled={Boolean(releyendoCarpetas)} title="Lee de una vez la carpeta de Drive de todos los que la tengan vinculada, en vez de uno por uno desde su ficha."
@@ -364,17 +328,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           </div>
         </div>
       </div>
-
-      {isGenerateOpen && (
-        <form onSubmit={handleGenerate} className="flex flex-wrap items-end gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 p-3 text-xs">
-          <label className="space-y-1">
-            <span className="block font-semibold text-slate-700">Mes</span>
-            <input type="month" required value={generatePeriodo} onChange={(e) => setGeneratePeriodo(e.target.value)} className="rounded-xl border border-blue-100 bg-white px-3 py-1.5 text-[13px]! text-slate-800 outline-none focus:border-blue-500" />
-          </label>
-          <p className="min-w-48 flex-1 text-slate-600">Crea la cuenta "Pendiente por radicar" de ese mes para quien aún no la tenga. No toca las existentes ni a quien inicia después o terminó (o se liquidó) antes.</p>
-          <button type="submit" disabled={savingId === 'generate'} className="rounded-xl bg-blue-600 px-3.5 py-2 text-[13px]! font-bold! text-white hover:bg-blue-700 disabled:opacity-50">Abrir cuentas</button>
-        </form>
-      )}
 
       {error && <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700" role="alert">{error}</p>}
       {notice && <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800" role="status">{notice}</p>}
@@ -423,7 +376,14 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           {!enCuentas ? (
             <FilterSelect label="Documentos completos" value={documentos} onChange={setDocumentos} opciones={[{ value: '', label: 'Documentos: todos' }, ...aOpciones(DOCUMENTOS_OPCIONES)]} />
           ) : (
-            <FilterSelect label="Mes" value={periodo} onChange={(v) => { setPeriodo(v); setEstado(''); }} opciones={[{ value: '', label: 'Última cuenta' }, ...periodos.map((p) => ({ value: p, label: fmtPeriodo(p) }))]} />
+            <label className="flex items-center gap-1.5 rounded-xl border border-blue-100 bg-white py-2 pl-3 pr-2.5 text-[12px]! font-semibold! text-[#12295a]">
+              <span className="text-slate-500">Mes</span>
+              <input
+                type="month" value={periodo} title="Filtrar por mes (vacío = última cuenta de cada persona)"
+                onChange={(e) => { setPeriodo(e.target.value); setEstado(''); }} className="text-[12px]! font-semibold! text-[#12295a] outline-none"
+              />
+              {periodo && <button type="button" onClick={() => { setPeriodo(''); setEstado(''); }} aria-label="Quitar filtro de mes"><X className="h-3.5 w-3.5 text-slate-400" /></button>}
+            </label>
           )}
           {pendienteActivo && (
             <button type="button" onClick={() => setPendiente('')} aria-label={`Quitar filtro ${pendienteActivo.label}`} className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs! font-semibold! text-red-700 hover:bg-red-100">{pendienteActivo.label} <X className="h-3.5 w-3.5" /></button>

@@ -25,7 +25,7 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
-  'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
+  'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
   'contratistaDocumentosGenerales', 'contratistaDocumentoArchivo',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
   'contratistaHistorial', 'contratistaObservacion', 'contratacionCertificado',
@@ -229,6 +229,55 @@ function fmtPeriodoEs(periodo: string): string {
   const [y, m] = periodo.split('-');
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   return `${MESES[Number(m) - 1] ?? m} ${y}`;
+}
+
+// Abre la cuenta del mes ("Pendiente por radicar") para todo el personal de
+// ese proyecto que aún no la tiene. Quien inicia después de ese mes, o
+// terminó (o se liquidó) antes, queda por fuera; y quien todavía tiene una
+// cuenta anterior sin radicar tampoco (se radican en orden, una por una).
+// El INSERT es idempotente (ON CONFLICT DO NOTHING): repetirlo no duplica
+// nada, así que el barrido automático puede llamarlo todos los días del mes.
+async function generarCuentasDelMes(sql: SqlClient, projectId: number, periodo: string) {
+  return (await sql`
+    INSERT INTO cuentas_cobro (contratista_id, numero, periodo)
+    SELECT c.contratista_id, COALESCE((SELECT MAX(cc.numero) FROM cuentas_cobro cc WHERE cc.contratista_id = c.contratista_id), 0) + 1, ${periodo}::date
+    FROM contratistas c
+    WHERE c.proyecto_id = ${projectId}
+      AND (c.fecha_inicio IS NULL OR c.fecha_inicio < (${periodo}::date + INTERVAL '1 month'))
+      AND (COALESCE(c.fecha_liquidacion, c.fecha_fin) IS NULL OR COALESCE(c.fecha_liquidacion, c.fecha_fin) >= ${periodo}::date)
+      AND NOT EXISTS (
+        SELECT 1 FROM cuentas_cobro cc2
+        WHERE cc2.contratista_id = c.contratista_id AND cc2.periodo < ${periodo}::date AND cc2.estado = 'Pendiente por radicar'
+      )
+    ON CONFLICT (contratista_id, periodo) DO NOTHING
+    RETURNING cuenta_id AS id
+  `) as any[];
+}
+
+function colombiaMonthStart(): string {
+  const d = new Date(Date.now() - 5 * 60 * 60 * 1000); // hora Colombia (UTC-5 todo el año)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`;
+}
+
+// Llamado por el barrido automático (cron cada 15 min, server/sweep-config no
+// aplica: no es un chequeo diario de hora sino un INSERT idempotente que da
+// igual repetir) en vez del botón manual "Abrir cuentas del mes" que existía
+// antes. De paso resuelve solo, sin que un admin tenga que volver a entrar,
+// a quien se vuelve elegible a mitad de mes (ej. alguien cuya fecha de fin
+// se completó después de que ya había corrido la generación de ese mes).
+export async function handleContratacionGeneracionAutomatica(sql: SqlClient) {
+  const periodo = colombiaMonthStart();
+  const proyectos = (await sql`SELECT proyecto_id AS id FROM contratacion_proyectos`) as any[];
+  const resultado: { projectId: number; creadas: number }[] = [];
+  for (const { id } of proyectos) {
+    const projectId = Number(id);
+    const rows = await generarCuentasDelMes(sql, projectId, periodo);
+    if (rows.length > 0) {
+      await registrar(sql, null, rows.map((row: any) => ({ cuentaId: Number(row.id), accion: 'creada', detalle: 'Al abrir las cuentas del mes (automático)' })));
+    }
+    resultado.push({ projectId, creadas: rows.length });
+  }
+  return { periodo, proyectos: resultado };
 }
 
 function parseCuenta(data: any) {
@@ -538,32 +587,6 @@ export async function handleContratacion(
         await sql`DELETE FROM cuentas_cobro WHERE cuenta_id = ${id}`;
         return ok({ id: String(id) });
       }
-    }
-
-    // Abre de una vez la cuenta del mes ("Pendiente por radicar") para todo
-    // el personal que aún no la tiene. Quien inicia después de ese mes, o
-    // terminó (o se liquidó) antes, queda por fuera.
-    if (kind === 'contratacionGenerar' && request.method === 'POST') {
-      const projectId = parseId(data.projectId, 'El proyecto');
-      await assertProject(projectId);
-      const periodo = parsePeriodo(data.periodo);
-      const rows = (await sql`
-        INSERT INTO cuentas_cobro (contratista_id, numero, periodo)
-        SELECT c.contratista_id, COALESCE((SELECT MAX(cc.numero) FROM cuentas_cobro cc WHERE cc.contratista_id = c.contratista_id), 0) + 1, ${periodo}::date
-        FROM contratistas c
-        WHERE c.proyecto_id = ${projectId}
-          AND (c.fecha_inicio IS NULL OR c.fecha_inicio < (${periodo}::date + INTERVAL '1 month'))
-          AND (COALESCE(c.fecha_liquidacion, c.fecha_fin) IS NULL OR COALESCE(c.fecha_liquidacion, c.fecha_fin) >= ${periodo}::date)
-          -- Se radican en orden: si todavía tiene una anterior sin radicar, no se le abre esta.
-          AND NOT EXISTS (
-            SELECT 1 FROM cuentas_cobro cc2
-            WHERE cc2.contratista_id = c.contratista_id AND cc2.periodo < ${periodo}::date AND cc2.estado = 'Pendiente por radicar'
-          )
-        ON CONFLICT (contratista_id, periodo) DO NOTHING
-        RETURNING cuenta_id AS id
-      `) as any[];
-      await registrar(sql, autor, rows.map((row) => ({ cuentaId: row.id, accion: 'creada', detalle: 'Al abrir las cuentas del mes' })));
-      return ok({ created: rows.length }, 201);
     }
 
     // Hoja de Google Sheets vinculada al proyecto: GET trae el enlace
