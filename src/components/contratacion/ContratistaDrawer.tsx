@@ -208,6 +208,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           {!verCuentas && <form id="contratista-form" onSubmit={handleSave} noValidate>
             <fieldset disabled={!canEdit || isSaving}>
               <Section title="Datos del contratista" hidden={tab !== 'datos'}>
+                <Subseccion title="Identificación" />
                 <Field label="No. de contrato (identificación)" wide><input value={form.numeroContrato} onChange={(e) => set('numeroContrato')(e.target.value)} placeholder="No se repite en el proyecto" className={INPUT} /></Field>
                 <Field label="Nombres *"><input required value={form.nombres} onChange={(e) => set('nombres')(e.target.value)} className={INPUT} /></Field>
                 <Field label="Apellidos"><input value={form.apellidos} onChange={(e) => set('apellidos')(e.target.value)} className={INPUT} /></Field>
@@ -227,6 +228,27 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                     {SEXOS_ARL.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                   </select>
                 </Field>
+
+                <Subseccion title="Contacto y residencia" />
+                <Field label="Correo electrónico"><input type="email" value={form.correo} onChange={(e) => set('correo')(e.target.value)} className={INPUT} /></Field>
+                <Field label="Celular"><input type="tel" value={form.celular} onChange={(e) => set('celular')(e.target.value)} className={INPUT} /></Field>
+                <Field label="Celular 2"><input type="tel" value={form.celular2} onChange={(e) => set('celular2')(e.target.value)} className={INPUT} /></Field>
+                <Field label="Dirección de residencia">
+                  <input value={form.direccion} onChange={(e) => set('direccion')(e.target.value)} placeholder="Calle 10 # 5-20, barrio" className={INPUT} />
+                </Field>
+                <Field label="Municipio de residencia" wide>
+                  {catalogos ? (
+                    <MunicipioSelect value={form.municipioResidencia} catalogos={catalogos} disabled={false} onChange={set('municipioResidencia')} label="Municipio de residencia" />
+                  ) : <input disabled placeholder="Cargando municipios…" className={INPUT} />}
+                </Field>
+
+                <Subseccion title="Laboral y seguridad social" />
+                <Field label="Cargo">
+                  <CampoConSugerencias label="Cargo" value={form.cargo} sugerencias={cargos} onChange={set('cargo')} className={INPUT} />
+                </Field>
+                <Field label="Municipio donde labora">
+                  <CampoConSugerencias label="Municipio donde labora" value={form.municipio} sugerencias={municipios} onChange={set('municipio')} className={INPUT} />
+                </Field>
                 <Field label="EPS">
                   <CampoConSugerencias label="EPS" value={form.eps} sugerencias={EPS_SUGERIDAS} onChange={set('eps')} className={INPUT} />
                 </Field>
@@ -238,23 +260,6 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
                 </Field>
                 <Field label="Honorarios mensuales">
                   <CurrencyInput value={form.honorarios} onChange={set('honorarios')} className={`${INPUT} pl-6`} />
-                </Field>
-                <Field label="Correo electrónico"><input type="email" value={form.correo} onChange={(e) => set('correo')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Celular"><input type="tel" value={form.celular} onChange={(e) => set('celular')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Celular 2"><input type="tel" value={form.celular2} onChange={(e) => set('celular2')(e.target.value)} className={INPUT} /></Field>
-                <Field label="Dirección de residencia" wide>
-                  <input value={form.direccion} onChange={(e) => set('direccion')(e.target.value)} placeholder="Calle 10 # 5-20, barrio" className={INPUT} />
-                </Field>
-                <Field label="Municipio de residencia" wide>
-                  {catalogos ? (
-                    <MunicipioSelect value={form.municipioResidencia} catalogos={catalogos} disabled={false} onChange={set('municipioResidencia')} label="Municipio de residencia" />
-                  ) : <input disabled placeholder="Cargando municipios…" className={INPUT} />}
-                </Field>
-                <Field label="Cargo">
-                  <CampoConSugerencias label="Cargo" value={form.cargo} sugerencias={cargos} onChange={set('cargo')} className={INPUT} />
-                </Field>
-                <Field label="Municipio donde labora">
-                  <CampoConSugerencias label="Municipio donde labora" value={form.municipio} sugerencias={municipios} onChange={set('municipio')} className={INPUT} />
                 </Field>
                 <Field label="Actividad económica propia (7 dígitos)">
                   <input inputMode="numeric" maxLength={7} value={form.actividadEconomica} onChange={(e) => set('actividadEconomica')(e.target.value.replace(/\D/g, ''))} placeholder="Vacío = la de la empresa contratante" className={INPUT} />
@@ -389,6 +394,12 @@ const Section: React.FC<{ title: string; hidden: boolean; children: React.ReactN
     <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{title}</h4>
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{children}</div>
   </section>
+);
+
+// Divide los campos de una Section en bloques, para que no se vean como una
+// sola lista larga. col-span-full ocupa toda la fila, en una o dos columnas.
+const Subseccion: React.FC<{ title: string }> = ({ title }) => (
+  <h5 className="col-span-full mt-1 border-t border-slate-100 pt-2.5 text-[11px] font-bold text-blue-900 first:mt-0 first:border-0 first:pt-0">{title}</h5>
 );
 
 interface DocumentoGeneral {
