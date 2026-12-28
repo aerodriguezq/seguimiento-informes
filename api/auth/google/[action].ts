@@ -10,6 +10,7 @@ import {
   driveScope,
   sheetsReadScope,
   sheetsTokenCookie,
+  SHARED_DRIVE_STATE_PREFIX,
 } from '../../../server/google-oauth.js';
 import { getSql } from '../../../server/db.js';
 import { getModuleLevelRequest, getSessionUser } from '../../../server/admin-auth.js';
@@ -26,12 +27,20 @@ function base64url(input: Buffer | string): string {
 // equipo nuevo aunque otro admin ya hubiera conectado la cuenta desde el
 // suyo -- y es el chequeo que necesita el auto-reconectar al iniciar
 // sesión (AuthContext.tsx), que no tiene ninguna cookie de Drive propia.
+//
+// Solo responde a quien tiene sesión en la app (antes cualquiera veía qué
+// correo de Google era la conexión compartida), y solo cuenta las filas
+// marcadas es_compartida (migración 078) -- las de cada inicio de sesión
+// normal ya no se confunden con la compartida.
 async function status(request: VercelRequest, response: VercelResponse) {
   try {
     const sql = await getSql();
+    if (!(await getSessionUser(request, sql))) {
+      return response.status(401).json({ data: null, meta: {}, errors: ['Inicia sesión primero.'] });
+    }
     const [row] = await sql`
       SELECT google_email FROM google_drive_sessions
-      WHERE expires_at > NOW() ORDER BY created_at DESC LIMIT 1
+      WHERE expires_at > NOW() AND es_compartida = TRUE ORDER BY created_at DESC LIMIT 1
     `;
     return response.status(200).json({ data: { connected: Boolean(row), email: row?.google_email ?? null }, meta: {}, errors: [] });
   } catch (error) {
@@ -301,8 +310,26 @@ async function callback(request: VercelRequest, response: VercelResponse) {
     }
     if (state.startsWith('sheets:')) return await sheetsCallback(request, response);
 
+    const isAppLogin = state.startsWith('app:');
+    const isSharedDrive = state.startsWith(SHARED_DRIVE_STATE_PREFIX);
+    if (!isAppLogin && !isSharedDrive) {
+      response.setHeader('Set-Cookie', clearOAuthStateCookie());
+      return response.status(400).send('Estado OAuth inválido.');
+    }
+
     const code = typeof request.query.code === 'string' ? request.query.code : '';
     if (!code) return response.status(400).send('Google no devolvió un código OAuth.');
+
+    const sql = await getSql();
+
+    // La conexión COMPARTIDA solo la puede fijar un administrador con sesión
+    // iniciada. Se revisa ANTES de canjear el código con Google: a quien no
+    // es admin no se le pide ni se le guarda ningún token.
+    const sharedDriveAdmin = isSharedDrive ? await getSessionUser(request, sql) : null;
+    if (isSharedDrive && !sharedDriveAdmin?.isAdmin) {
+      response.setHeader('Set-Cookie', clearOAuthStateCookie());
+      return response.redirect(302, '/?drive=no-autorizado');
+    }
 
     const client = await getGoogleOAuthClient();
     const { tokens } = await client.getToken(code);
@@ -318,9 +345,7 @@ async function callback(request: VercelRequest, response: VercelResponse) {
     // rechaza a un usuario correctamente autorizado.
     const normalizedEmail = String(user.email).trim().toLowerCase();
 
-    const sql = await getSql();
-
-    if (state.startsWith('app:')) {
+    if (isAppLogin) {
       const [authorizedUser] = await sql`
         SELECT email FROM usuarios_autorizados WHERE email = ${normalizedEmail} AND activo = TRUE
       `;
@@ -363,17 +388,15 @@ async function callback(request: VercelRequest, response: VercelResponse) {
       return response.redirect(302, '/');
     }
 
-    // Queda registrado de qué usuario de la app es esta conexión (quien
-    // tenga la sesión app_session iniciada al momento de conectar) -- así
-    // Contratación puede usar la cuenta de Google de CADA persona en vez de
-    // "la más reciente conectada por cualquiera" (ver cuentaDeGoogleConectada
-    // en contratacion.ts). Si por algo no hay sesión de app activa en este
-    // momento, queda NULL y esa conexión no la puede usar nadie desde ahí.
-    const appUser = await getSessionUser(request, sql);
+    // Conexión COMPARTIDA (es_compartida = TRUE, migración 078): solo
+    // llega aquí un administrador (revisado arriba). Queda registrado qué
+    // admin la conectó -- así Contratación también puede usarla como la
+    // cuenta propia de ese admin (ver cuentaDeGoogleConectada en
+    // contratacion.ts).
     const sessionId = crypto.randomUUID();
     await sql`
-      INSERT INTO google_drive_sessions (session_id, google_email, token_json, expires_at, app_user_email)
-      VALUES (${sessionId}, ${user.email}, ${JSON.stringify(tokens)}, NOW() + INTERVAL '30 days', ${appUser?.email ?? null})
+      INSERT INTO google_drive_sessions (session_id, google_email, token_json, expires_at, app_user_email, es_compartida)
+      VALUES (${sessionId}, ${normalizedEmail}, ${JSON.stringify(tokens)}, NOW() + INTERVAL '30 days', ${sharedDriveAdmin!.email}, TRUE)
     `;
     response.setHeader('Set-Cookie', [sessionCookie(sessionId), clearOAuthStateCookie()]);
     return response.redirect(302, '/?drive=connected');

@@ -5,6 +5,11 @@ export const gmailReadScope = 'https://www.googleapis.com/auth/gmail.readonly';
 export const gmailSendScope = 'https://www.googleapis.com/auth/gmail.send';
 export const sheetsReadScope = 'https://www.googleapis.com/auth/spreadsheets.readonly';
 
+// Prefijo del estado OAuth de "Conectar Google Drive" (la conexión
+// COMPARTIDA de la app). El callback solo guarda una conexión compartida si
+// el estado trae este prefijo y quien vuelve es administrador.
+export const SHARED_DRIVE_STATE_PREFIX = 'drive:';
+
 export async function getGoogleOAuthClient() {
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;

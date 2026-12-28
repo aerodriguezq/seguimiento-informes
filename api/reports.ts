@@ -934,7 +934,8 @@ async function fetchStagesDashboard(sql: SqlClient) {
 
 async function runDeliveryDetectionSweep(sql: SqlClient): Promise<{ checked: number; advanced: number; flaggedForReview: number; skipped?: string }> {
   const session = await sql`
-    SELECT session_id, token_json FROM google_drive_sessions WHERE expires_at > NOW() ORDER BY created_at DESC LIMIT 1
+    SELECT session_id, token_json FROM google_drive_sessions
+    WHERE expires_at > NOW() AND es_compartida = TRUE ORDER BY created_at DESC LIMIT 1
   `;
   if (!session[0]) {
     return { checked: 0, advanced: 0, flaggedForReview: 0, skipped: 'no-connected-google-account' };
