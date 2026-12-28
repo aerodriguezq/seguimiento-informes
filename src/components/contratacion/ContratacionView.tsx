@@ -624,16 +624,33 @@ const ConteoCuentas: React.FC<{ contratista: Contratista }> = ({ contratista: c 
 };
 
 // "3/4" del checklist; al pasar el cursor, lo que falta. Abre la pestaña.
+// Una observación sin subsanar que mencione "ARL" es la señal de que el
+// trámite está en curso con algún problema -- no que no se ha empezado.
+const tieneNovedadArl = (c: Pick<Contratista, 'observaciones'>) =>
+  (c.observaciones || '').split('\n').some((linea) => !linea.includes('— Subsanada') && /arl/i.test(linea));
+
 const ResumenChecklist: React.FC<{ contratista: Contratista; onOpen: () => void }> = ({ contratista, onOpen }) => {
   const hechos = avanceChecklist(contratista);
   const total = CHECKLIST_CONTRATISTA.length;
   const faltan = CHECKLIST_CONTRATISTA.filter((punto) => !contratista.checklist?.[punto.key]).map((punto) => punto.label);
+  const sinArl = !contratista.checklist?.arl;
+  const conNovedadArl = sinArl && tieneNovedadArl(contratista);
   return (
-    <button type="button" onClick={onOpen} title={faltan.length ? `Falta: ${faltan.join(', ')}` : 'Checklist completo'}
-      aria-label={`Checklist de ${fullName(contratista)}: ${hechos} de ${total}`}
-      className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px]! font-bold! ${hechos === total ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
-      {hechos}/{total}
-    </button>
+    <div className="flex flex-col items-start gap-1">
+      <button type="button" onClick={onOpen} title={faltan.length ? `Falta: ${faltan.join(', ')}` : 'Checklist completo'}
+        aria-label={`Checklist de ${fullName(contratista)}: ${hechos} de ${total}`}
+        className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px]! font-bold! ${hechos === total ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
+        {hechos}/{total}
+      </button>
+      {sinArl && (
+        <span
+          title={conNovedadArl ? 'Tiene una observación sin subsanar que menciona la ARL' : 'No tiene ninguna observación sobre la ARL: el trámite no se ha empezado'}
+          className={`whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px]! font-semibold! ${conNovedadArl ? 'border-orange-200 bg-orange-50 text-orange-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}
+        >
+          ARL: {conNovedadArl ? 'con novedad' : 'sin iniciar'}
+        </span>
+      )}
+    </div>
   );
 };
 
