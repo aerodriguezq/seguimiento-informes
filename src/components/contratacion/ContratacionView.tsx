@@ -43,7 +43,7 @@ const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Cont
   { key: 'documentos', label: 'Documentos incompletos', seccion: 'personal', test: (c) => c.documentosCompletos !== 'Sí' },
   { key: 'contrato', label: 'En jurídica, sin contrato recibido', seccion: 'personal', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato) },
   { key: 'cedula', label: 'Personas sin cédula', seccion: 'personal', test: (c) => !c.cedula },
-  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'arl', test: (c) => !c.checklist?.arl },
+  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'personal', test: (c) => !c.checklist?.arl },
   { key: 'checklist', label: 'Checklist incompleto', seccion: 'personal', test: (c) => avanceChecklist(c) < CHECKLIST_CONTRATISTA.length },
 ];
 
