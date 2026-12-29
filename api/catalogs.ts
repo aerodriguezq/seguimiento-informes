@@ -5,7 +5,7 @@ import { ensureDriveFolder, uploadDriveFile, extractDriveFolderId, getConnectedA
 import { logEmailSend } from '../server/email-log.js';
 import { toClientErrorMessage } from '../server/errors.js';
 import { withApiMetrics } from '../server/metrics.js';
-import { handleContratacion, isContratacionKind } from '../server/contratacion.js';
+import { handleContratacion, handleContratacionGeneracionAutomatica, isContratacionKind } from '../server/contratacion.js';
 
 // fecha_plazo_respuesta siempre se recalcula a partir de fecha_radicacion +
 // plazo_respuesta (días calendario) — es un dato derivado, no editable a mano.
@@ -208,6 +208,18 @@ async function handler(
 
     const { neon } = await import('@neondatabase/serverless');
     const sql = neon(databaseUrl);
+
+    // Barrido automático (GitHub Actions, cada 15 min): abre la cuenta
+    // "Pendiente por radicar" del mes en curso para quien aún no la tenga,
+    // en todos los proyectos con Contratación activa. Reemplaza al botón
+    // manual "Abrir cuentas del mes".
+    if (request.method === 'GET' && request.query.kind === 'contratacionGenerarAuto') {
+      const cronSecret = process.env.CRON_SECRET;
+      const isCronRequest = !!cronSecret && request.headers.authorization === `Bearer ${cronSecret}`;
+      if (!isCronRequest) return response.status(403).json({ data: null, meta: {}, errors: ['No autorizado.'] });
+      const resultado = await handleContratacionGeneracionAutomatica(sql);
+      return response.status(200).json({ data: resultado, meta: {}, errors: [] });
+    }
 
     // Contratación y cuentas de cobro: toda su lógica vive en
     // server/contratacion.ts; acá solo se despacha (tope de 12 funciones).

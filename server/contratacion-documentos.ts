@@ -23,9 +23,10 @@ export interface ArchivoDrive {
   size?: string;
   modifiedTime?: string;
   webViewLink?: string;
+  parents?: string[];
 }
 
-const CAMPOS = 'id,name,mimeType,size,modifiedTime,webViewLink';
+const CAMPOS = 'id,name,mimeType,size,modifiedTime,webViewLink,parents';
 export const MAX_ARCHIVOS = 40;
 export const MAX_TEXTO = 20000;
 // Vercel corta las respuestas de más de 4,5 MB.

@@ -132,7 +132,8 @@ export const COLUMNS: Col[] = [
   { header: 'Fecha de devolución con observaciones', key: 'fechaDevolucion', group: 'cuenta', type: 'date', width: 18 },
   { header: 'Observaciones / motivo de devolución', key: 'motivoDevolucion', group: 'cuenta', width: 34 },
   { header: 'Fecha de recepción de la cuenta corregida', key: 'fechaRecepcionCorregida', group: 'cuenta', type: 'date', width: 18 },
-  { header: 'Fecha de aprobación', key: 'fechaAprobacion', group: 'cuenta', type: 'date', width: 14 },
+  { header: 'Fecha de aprobación (área de ejecución)', key: 'fechaAprobacionEjecucion', group: 'cuenta', type: 'date', width: 16 },
+  { header: 'Fecha de aprobación (área jurídica)', key: 'fechaAprobacionJuridica', group: 'cuenta', type: 'date', width: 16 },
   { header: 'Fecha de envío a pago', key: 'fechaEnvioPago', group: 'cuenta', type: 'date', width: 14 },
   { header: 'Observaciones cuenta de cobro', key: 'observaciones', group: 'cuenta', width: 40, opcional: true },
 ];
@@ -277,18 +278,20 @@ function honorariosAtipicos(filas: FilaImportada[]): string[] {
 // Campos obligatorios de una cuenta de cobro según su estado. Lo exige el
 // backend al crear o editar una cuenta en la app; lo importado se guarda como
 // viene y la pantalla muestra qué le falta.
-export type CampoCuenta = 'fechaRecepcion' | 'fechaDevolucion' | 'motivoDevolucion' | 'fechaRecepcionCorregida' | 'fechaAprobacion' | 'fechaEnvioPago';
+export type CampoCuenta = 'fechaRecepcion' | 'fechaDevolucion' | 'motivoDevolucion' | 'fechaRecepcionCorregida' | 'fechaAprobacionEjecucion' | 'fechaAprobacionJuridica' | 'fechaEnvioPago';
 
 export const CAMPO_CUENTA_LABEL: Record<CampoCuenta, string> = {
   fechaRecepcion: 'Fecha de recepción',
   fechaDevolucion: 'Fecha de devolución',
   motivoDevolucion: 'Motivo de devolución',
   fechaRecepcionCorregida: 'Fecha de recepción corregida',
-  fechaAprobacion: 'Fecha de aprobación',
+  fechaAprobacionEjecucion: 'Fecha de aprobación del área de ejecución',
+  fechaAprobacionJuridica: 'Fecha de aprobación del área jurídica',
   fechaEnvioPago: 'Fecha de envío a pago',
 };
 
 const DEVOLUCION: CampoCuenta[] = ['fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida'];
+const APROBACION: CampoCuenta[] = ['fechaAprobacionEjecucion', 'fechaAprobacionJuridica'];
 
 export function camposRequeridos(cuenta: { estado: string } & Partial<Record<CampoCuenta, string | null>>): CampoCuenta[] {
   // Si la cuenta tuvo devolución, para seguir adelante debe quedar completa.
@@ -298,9 +301,14 @@ export function camposRequeridos(cuenta: { estado: string } & Partial<Record<Cam
     case 'En revisión': return ['fechaRecepcion', ...conDevolucion];
     case 'Devuelta con observaciones': return ['fechaRecepcion', 'fechaDevolucion', 'motivoDevolucion'];
     case 'Corregida / recibida de nuevo': return ['fechaRecepcion', ...DEVOLUCION];
-    case 'Aprobada': return ['fechaRecepcion', ...conDevolucion, 'fechaAprobacion'];
+    // Ejecución y jurídica suelen aprobar en fechas distintas: para guardar
+    // "Aprobada" basta con llegar a este estado, sin esperar a que ambas
+    // áreas ya hayan aprobado (eso solo se exige para seguir a "Enviada a
+    // pago"). Mientras falte alguna, la línea de tiempo lo señala en ámbar
+    // sin bloquear el guardado (ver situacionDe en CuentaTimeline.tsx).
+    case 'Aprobada': return ['fechaRecepcion', ...conDevolucion];
     case 'Enviada a pago':
-    case 'Pagada': return ['fechaRecepcion', ...conDevolucion, 'fechaAprobacion', 'fechaEnvioPago'];
+    case 'Pagada': return ['fechaRecepcion', ...conDevolucion, ...APROBACION, 'fechaEnvioPago'];
     default: return [];
   }
 }

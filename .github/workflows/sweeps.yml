@@ -26,6 +26,14 @@ jobs:
           curl -sf -X GET "https://informes-egdn.vercel.app/api/alerts" \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
 
+  contratacion-cuentas-del-mes:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Abrir la cuenta del mes en curso para quien aun no la tenga (Contratacion)
+        run: |
+          curl -sf -X GET "https://informes-egdn.vercel.app/api/catalogs?kind=contratacionGenerarAuto" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}"
+
   copia-drive:
     runs-on: ubuntu-latest
     steps:

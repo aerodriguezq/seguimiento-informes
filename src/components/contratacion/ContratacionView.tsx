@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowUp, CalendarClock, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
-  Info, Pencil, Plus, Scale, Search, ShieldCheck, Trash2, Upload, User, Users, X, type LucideIcon,
+  ArrowUp, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, CircleCheck, CircleDollarSign, Download, Eye, FileCheck, Handshake,
+  Info, Loader2, Pencil, Plus, ScanText, Scale, Search, ShieldCheck, SlidersHorizontal, Trash2, Upload, User, Users, X, type LucideIcon,
 } from 'lucide-react';
 import { Project } from '../../types';
 import { useAuth } from '../../auth/AuthContext';
@@ -50,9 +50,61 @@ const PENDIENTES: { key: string; label: string; seccion: Seccion; test: (c: Cont
   { key: 'contrato', label: 'En jurídica, sin contrato recibido', seccion: 'personal', test: (c) => Boolean(c.fechaSolicitudJuridica && !c.fechaRecepcionContrato), tramite: tramiteJuridica },
   { key: 'cedula', label: 'Personas sin cédula', seccion: 'personal', test: (c) => !c.cedula },
   { key: 'arlSubsanar', label: 'ARL por subsanar', seccion: 'arl', test: (c) => observacionesArl(c).length > 0, tramite: (c, hoy) => tramiteSubsanacion(observacionesArl(c), hoy) },
-  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'arl', test: (c) => !c.checklist?.arl, tramite: tramiteArl },
+  { key: 'arl', label: 'Sin afiliación a la ARL', seccion: 'personal', test: (c) => !c.checklist?.arl, tramite: tramiteArl },
   { key: 'checklist', label: 'Checklist incompleto', seccion: 'personal', test: (c) => avanceChecklist(c) < CHECKLIST_CONTRATISTA.length },
 ];
+
+// Columnas que se pueden ocultar desde el botón "Columnas" (Contratista y
+// Acciones quedan fijas, siempre visibles) y, de las que lo admiten, con qué
+// tipo de filtro aparecen en la fila de filtros bajo el encabezado.
+type TipoFiltroColumna = 'texto' | 'fecha' | 'numero' | 'checklist' | 'cuentasPrevistas' | 'devoluciones';
+const COLUMNAS_PERSONAL: { key: string; label: string; filtro?: TipoFiltroColumna }[] = [
+  { key: 'cargoMunicipio', label: 'Cargo / municipio' },
+  { key: 'celular', label: 'Celular', filtro: 'texto' },
+  { key: 'honorarios', label: 'Honorarios', filtro: 'numero' },
+  { key: 'fechaSolicitudDocumentos', label: 'Solicitud docs.', filtro: 'fecha' },
+  { key: 'documentosCompletos', label: 'Docs. completos' },
+  { key: 'fechaSolicitudJuridica', label: 'Solicitud jurídica', filtro: 'fecha' },
+  { key: 'fechaRecepcionContrato', label: 'Recepción contrato', filtro: 'fecha' },
+  { key: 'numeroContrato', label: 'No. contrato', filtro: 'texto' },
+  { key: 'fechaInicio', label: 'Inicio', filtro: 'fecha' },
+  { key: 'checklist', label: 'Checklist', filtro: 'checklist' },
+  { key: 'cuentas', label: 'Cuentas', filtro: 'cuentasPrevistas' },
+  { key: 'observaciones', label: 'Observaciones', filtro: 'texto' },
+];
+const COLUMNAS_CUENTAS: { key: string; label: string; filtro?: TipoFiltroColumna }[] = [
+  { key: 'cargoMunicipio', label: 'Cargo / municipio' },
+  { key: 'cuenta', label: 'Cuenta' },
+  { key: 'estado', label: 'Estado' },
+  { key: 'fechaRecepcion', label: 'Recepción', filtro: 'fecha' },
+  { key: 'fechaDevolucion', label: 'Devolución', filtro: 'fecha' },
+  { key: 'motivoDevolucion', label: 'Motivo devolución', filtro: 'texto' },
+  { key: 'fechaRecepcionCorregida', label: 'Corregida', filtro: 'fecha' },
+  { key: 'fechaAprobacionEjecucion', label: 'Aprob. ejecución', filtro: 'fecha' },
+  { key: 'fechaAprobacionJuridica', label: 'Aprob. jurídica', filtro: 'fecha' },
+  { key: 'fechaEnvioPago', label: 'Envío a pago', filtro: 'fecha' },
+  { key: 'devoluciones', label: 'Devoluciones', filtro: 'devoluciones' },
+];
+
+type FiltroFecha = { desde: string; hasta: string };
+type FiltroNumero = { min: string; max: string };
+const fechaActiva = (r?: FiltroFecha) => Boolean(r && (r.desde || r.hasta));
+const numeroActivo = (r?: FiltroNumero) => Boolean(r && (r.min !== '' || r.max !== ''));
+const coincideTexto = (valor: string | null | undefined, query: string) => !query || normalizeText(valor ?? '').includes(normalizeText(query));
+const coincideFecha = (valor: string | null, r?: FiltroFecha) => {
+  if (!fechaActiva(r)) return true;
+  if (!valor) return false;
+  if (r!.desde && valor < r!.desde) return false;
+  if (r!.hasta && valor > r!.hasta) return false;
+  return true;
+};
+const coincideNumero = (valor: number | null, r?: FiltroNumero) => {
+  if (!numeroActivo(r)) return true;
+  if (valor === null) return false;
+  if (r!.min !== '' && valor < Number(r!.min)) return false;
+  if (r!.max !== '' && valor > Number(r!.max)) return false;
+  return true;
+};
 
 export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProject, projects, enabledProjectIds, regresoGoogle, onRegresoUsado, onLoaded, topBar, seccion, onSeccion }) => {
   const { canEdit, canView, user } = useAuth();
@@ -78,8 +130,36 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
   const [savingId, setSavingId] = useState<string | null>(null);
   const [drawer, setDrawer] = useState<{ id: string | null; cuenta?: CuentaDraft; notice?: string; tab?: FichaTab } | null>(null);
   const [isImportOpen, setIsImportOpen] = useState(false);
-  const [isGenerateOpen, setIsGenerateOpen] = useState(false);
-  const [generatePeriodo, setGeneratePeriodo] = useState(todayIso().slice(0, 7));
+  const [releyendoCarpetas, setReleyendoCarpetas] = useState<{ pasada: number; total: number } | null>(null);
+  const [colFiltros, setColFiltros] = useState<Record<string, string | FiltroFecha | FiltroNumero>>({});
+  const [colsOcultas, setColsOcultas] = useState<Set<string>>(new Set());
+
+  // Qué columnas se ocultaron queda guardado por usuario y por sección
+  // (Personal / Cuentas de cobro tienen columnas distintas).
+  const colsKey = `contratacion:colsOcultas:${seccion}:${user.email}`;
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(colsKey);
+      setColsOcultas(new Set(raw ? (JSON.parse(raw) as string[]) : []));
+    } catch {
+      setColsOcultas(new Set());
+    }
+  }, [colsKey]);
+  const toggleCol = (key: string) => {
+    setColsOcultas((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key); else next.add(key);
+      try { localStorage.setItem(colsKey, JSON.stringify([...next])); } catch { /* localStorage no disponible */ }
+      return next;
+    });
+  };
+  const colVisible = (key: string) => !colsOcultas.has(key);
+  const columnas = enCuentas ? COLUMNAS_CUENTAS : COLUMNAS_PERSONAL;
+  const colFiltrosActivos = Object.values(colFiltros).filter((v) => {
+    if (typeof v === 'string') return v !== '';
+    const objeto = v as Record<string, string>;
+    return 'desde' in objeto ? fechaActiva(objeto as unknown as FiltroFecha) : numeroActivo(objeto as unknown as FiltroNumero);
+  }).length;
 
   // Descarta respuestas de un proyecto que ya no es el que está en pantalla.
   const projectRef = useRef(projectId);
@@ -112,24 +192,25 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     setEstado('');
     setPeriodo('');
     setPendiente('');
+    setColFiltros({});
     void load();
   }, [load]);
 
-  // Cambiar de sección cierra la ficha y suelta el filtro de la otra.
+  // Cambiar de sección cierra la ficha, suelta el filtro de la otra y
+  // descarta los filtros de columna (son distintas de una sección a otra).
   useEffect(() => {
     setDrawer(null);
-    setIsGenerateOpen(false);
     setNotice('');
     setPendiente((prev) => (PENDIENTES.find((p) => p.key === prev)?.seccion === seccion ? prev : ''));
+    setColFiltros({});
   }, [seccion]);
 
-  useEffect(() => setPage(1), [seccion, search, cargo, municipio, documentos, estado, periodo, pendiente, orden]);
+  useEffect(() => setPage(1), [seccion, search, cargo, municipio, documentos, estado, periodo, pendiente, orden, colFiltros]);
 
   const all = contratistas ?? [];
   const unique = (values: string[]) => [...new Set(values.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es'));
   const cargos = useMemo(() => unique(all.map((c) => c.cargo)), [contratistas]);
   const municipios = useMemo(() => unique(all.map((c) => c.municipio)), [contratistas]);
-  const periodos = useMemo(() => unique(all.flatMap((c) => c.cuentas.map((cuenta) => cuenta.periodo))).reverse(), [contratistas]);
 
   const estadoDe = (c: Contratista) => cuentaVisible(c, periodo)?.estado ?? SIN_CUENTA;
   const pendienteActivo = PENDIENTES.find((p) => p.key === pendiente && p.seccion === seccion);
@@ -139,7 +220,52 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     if (municipio && c.municipio !== municipio) return false;
     if (!enCuentas && documentos && c.documentosCompletos !== documentos) return false;
     const query = normalizeText(search);
-    return !query || normalizeText(`${fullName(c)} ${c.cedula} ${c.numeroContrato} ${c.celular} ${c.celular2}`).includes(query);
+    if (query && !normalizeText(`${fullName(c)} ${c.cedula} ${c.numeroContrato} ${c.celular} ${c.celular2}`).includes(query)) return false;
+
+    if (!enCuentas) {
+      const f = colFiltros;
+      if (!coincideTexto(`${c.celular} ${c.celular2}`, (f.celular as string) ?? '')) return false;
+      if (!coincideTexto(c.numeroContrato, (f.numeroContrato as string) ?? '')) return false;
+      if (!coincideTexto(c.observaciones, (f.observaciones as string) ?? '')) return false;
+      if (!coincideNumero(c.honorarios, f.honorarios as FiltroNumero)) return false;
+      if (!coincideFecha(c.fechaSolicitudDocumentos, f.fechaSolicitudDocumentos as FiltroFecha)) return false;
+      if (!coincideFecha(c.fechaSolicitudJuridica, f.fechaSolicitudJuridica as FiltroFecha)) return false;
+      if (!coincideFecha(c.fechaRecepcionContrato, f.fechaRecepcionContrato as FiltroFecha)) return false;
+      if (!coincideFecha(c.fechaInicio, f.fechaInicio as FiltroFecha)) return false;
+      if (f.checklist) {
+        const completo = avanceChecklist(c) === CHECKLIST_CONTRATISTA.length;
+        if (f.checklist === 'completo' && !completo) return false;
+        if (f.checklist === 'incompleto' && completo) return false;
+      }
+      if (f.cuentas) {
+        const previstas = cuentasPrevistas(c);
+        const coincideConteo = previstas === null || c.cuentas.length === previstas;
+        if (f.cuentas === 'coincide' && !coincideConteo) return false;
+        if (f.cuentas === 'no_coincide' && coincideConteo) return false;
+      }
+    } else {
+      const f = colFiltros;
+      const hayFiltroDeCuenta = fechaActiva(f.fechaRecepcion as FiltroFecha) || fechaActiva(f.fechaDevolucion as FiltroFecha)
+        || Boolean(f.motivoDevolucion) || fechaActiva(f.fechaRecepcionCorregida as FiltroFecha) || fechaActiva(f.fechaAprobacionEjecucion as FiltroFecha)
+        || fechaActiva(f.fechaAprobacionJuridica as FiltroFecha) || fechaActiva(f.fechaEnvioPago as FiltroFecha) || Boolean(f.devoluciones);
+      if (hayFiltroDeCuenta) {
+        const cuenta = cuentaVisible(c, periodo);
+        if (!cuenta) return false;
+        if (!coincideFecha(cuenta.fechaRecepcion, f.fechaRecepcion as FiltroFecha)) return false;
+        if (!coincideFecha(cuenta.fechaDevolucion, f.fechaDevolucion as FiltroFecha)) return false;
+        if (!coincideTexto(cuenta.motivoDevolucion, (f.motivoDevolucion as string) ?? '')) return false;
+        if (!coincideFecha(cuenta.fechaRecepcionCorregida, f.fechaRecepcionCorregida as FiltroFecha)) return false;
+        if (!coincideFecha(cuenta.fechaAprobacionEjecucion, f.fechaAprobacionEjecucion as FiltroFecha)) return false;
+        if (!coincideFecha(cuenta.fechaAprobacionJuridica, f.fechaAprobacionJuridica as FiltroFecha)) return false;
+        if (!coincideFecha(cuenta.fechaEnvioPago, f.fechaEnvioPago as FiltroFecha)) return false;
+        if (f.devoluciones) {
+          const conDevolucion = cuenta.devoluciones.length > 0;
+          if (f.devoluciones === 'con' && !conDevolucion) return false;
+          if (f.devoluciones === 'sin' && conDevolucion) return false;
+        }
+      }
+    }
+    return true;
   });
   const visible = enCuentas && estado ? base.filter((c) => estadoDe(c) === estado) : base;
   const countByEstado = (e: string) => base.filter((c) => estadoDe(c) === e).length;
@@ -184,6 +310,7 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     const target = PENDIENTES.find((p) => p.key === key);
     if (!target) return;
     setSearch(''); setCargo(''); setMunicipio(''); setDocumentos(''); setEstado(''); setPeriodo('');
+    setColFiltros({});
     setPendiente(key);
     onSeccion(target.seccion);
   };
@@ -261,34 +388,38 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
     openRow(c);
   };
 
-  const handleGenerate = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setSavingId('generate');
-    setError('');
-    try {
-      const { created } = await contratacionRequest<{ created: number }>('POST', {}, {
-        kind: 'contratacionGenerar',
-        data: { projectId: Number(projectId), periodo: generatePeriodo },
-      });
-      await load();
-      setIsGenerateOpen(false);
-      setEstado('');
-      if (created > 0) setPeriodo(generatePeriodo);
-      setNotice(created > 0
-        ? `Se abrieron ${created} cuenta(s) de ${fmtPeriodo(generatePeriodo)} como "Pendiente por radicar".`
-        : `No había cuentas por abrir en ${fmtPeriodo(generatePeriodo)}.`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible abrir las cuentas del mes.');
-    } finally {
-      setSavingId(null);
-    }
-  };
-
   const handleExport = async (personas: Contratista[]) => {
     try {
       await exportarExcel(personas, periodo, currentProject?.name ?? 'proyecto');
     } catch {
       setError('No fue posible generar el Excel.');
+    }
+  };
+
+  // Lee de una vez la carpeta_drive de todos los que la tengan vinculada
+  // (p. ej. tras un backfill masivo) en vez de abrir la ficha de cada uno.
+  // El servidor reparte un presupuesto de tiempo entre todos por llamada
+  // (ver leerCarpetaDelContratista) y cada pasada retoma desde el principio
+  // -- a quien ya quedó leído solo le toca listar de nuevo (rápido) -- así
+  // que esto repite la petición hasta que diga que ya terminó con todos.
+  const handleReleerCarpetas = async () => {
+    setError('');
+    setReleyendoCarpetas({ pasada: 1, total: 0 });
+    try {
+      let listo = false;
+      let pasada = 1;
+      while (!listo) {
+        const resultado = await contratacionRequest<{ total: number; procesados: number; listo: boolean }>('POST', {}, {
+          kind: 'contratistaDocumentosGenerales', data: { projectId: Number(projectId) },
+        });
+        listo = resultado.listo;
+        setReleyendoCarpetas(listo ? null : { pasada: ++pasada, total: resultado.total });
+      }
+      setNotice('Se releyeron todas las carpetas de Drive vinculadas.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No fue posible releer las carpetas de Drive.');
+    } finally {
+      setReleyendoCarpetas(null);
     }
   };
 
@@ -308,6 +439,8 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
 
   const drawerContratista = drawer?.id ? all.find((c) => c.id === drawer.id) ?? null : null;
   const secondary = 'inline-flex items-center gap-2 rounded-xl border border-blue-100 bg-white px-3.5 py-2 text-[13px]! font-semibold! text-[#12295a] shadow-sm shadow-blue-900/5 hover:border-blue-300 hover:text-blue-700 disabled:opacity-50';
+  // Cuántas columnas de cuenta están visibles ahora mismo: la fila "Sin cuenta" ocupa esas mismas.
+  const colSpanSinCuenta = Math.max(1, COLUMNAS_CUENTAS.filter((col) => col.key !== 'cargoMunicipio' && colVisible(col.key)).length);
 
   return (
     <div id="view-contratacion" className="mx-auto max-w-[110rem] space-y-3.5">
@@ -333,8 +466,29 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                 </>
               )}
             </Dropdown>
-            {editable && enCuentas && (
-              <button type="button" onClick={() => setIsGenerateOpen((v) => !v)} disabled={total === 0} className={secondary}><CalendarDays className="h-4 w-4 text-blue-600" /> Abrir cuentas del mes</button>
+            {!enArl && (
+              <Dropdown label="Columnas" buttonClass={secondary} button={<><SlidersHorizontal className="h-4 w-4 text-blue-600" /> Columnas <ChevronDown className="h-4 w-4" /></>}>
+                {() => (
+                  <div className="max-h-72 w-60 overflow-y-auto p-1">
+                    <p className="px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">Mostrar columnas</p>
+                    {columnas.map((col) => (
+                      <label key={col.key} className="flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12.5px]! text-slate-700 hover:bg-blue-50">
+                        <input type="checkbox" checked={colVisible(col.key)} onChange={() => toggleCol(col.key)} className="h-3.5 w-3.5 accent-blue-600" />
+                        {col.label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </Dropdown>
+            )}
+            {editable && seccion === 'personal' && user.isAdmin && (
+              <button
+                type="button" onClick={() => void handleReleerCarpetas()} disabled={Boolean(releyendoCarpetas)} title="Lee de una vez la carpeta de Drive de todos los que la tengan vinculada, en vez de uno por uno desde su ficha."
+                className={`${secondary} disabled:opacity-50`}
+              >
+                {releyendoCarpetas ? <Loader2 className="h-4 w-4 animate-spin text-blue-600" /> : <ScanText className="h-4 w-4 text-blue-600" />}
+                {releyendoCarpetas ? `Releyendo carpetas… (pasada ${releyendoCarpetas.pasada})` : 'Releer carpetas de Drive'}
+              </button>
             )}
             {editable && seccion === 'personal' && (
               <>
@@ -345,17 +499,6 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           </div>
         </div>
       </div>
-
-      {isGenerateOpen && (
-        <form onSubmit={handleGenerate} className="flex flex-wrap items-end gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 p-3 text-xs">
-          <label className="space-y-1">
-            <span className="block font-semibold text-slate-700">Mes</span>
-            <input type="month" required value={generatePeriodo} onChange={(e) => setGeneratePeriodo(e.target.value)} className="rounded-xl border border-blue-100 bg-white px-3 py-1.5 text-[13px]! text-slate-800 outline-none focus:border-blue-500" />
-          </label>
-          <p className="min-w-48 flex-1 text-slate-600">Crea la cuenta "Pendiente por radicar" de ese mes para quien aún no la tenga. No toca las existentes ni a quien inicia después o terminó (o se liquidó) antes.</p>
-          <button type="submit" disabled={savingId === 'generate'} className="rounded-xl bg-blue-600 px-3.5 py-2 text-[13px]! font-bold! text-white hover:bg-blue-700 disabled:opacity-50">Abrir cuentas</button>
-        </form>
-      )}
 
       {error && <p className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700" role="alert">{error}</p>}
       {notice && <p className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800" role="status">{notice}</p>}
@@ -404,11 +547,23 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
           {!enCuentas ? (
             <FilterSelect label="Documentos completos" value={documentos} onChange={setDocumentos} opciones={[{ value: '', label: 'Documentos: todos' }, ...aOpciones(DOCUMENTOS_OPCIONES)]} />
           ) : (
-            <FilterSelect label="Mes" value={periodo} onChange={(v) => { setPeriodo(v); setEstado(''); }} opciones={[{ value: '', label: 'Última cuenta' }, ...periodos.map((p) => ({ value: p, label: fmtPeriodo(p) }))]} />
+            <label className="flex items-center gap-1.5 rounded-xl border border-blue-100 bg-white py-2 pl-3 pr-2.5 text-[12px]! font-semibold! text-[#12295a]">
+              <span className="text-slate-500">Mes</span>
+              <input
+                type="month" value={periodo} title="Filtrar por mes (vacío = última cuenta de cada persona)"
+                onChange={(e) => { setPeriodo(e.target.value); setEstado(''); }} className="text-[12px]! font-semibold! text-[#12295a] outline-none"
+              />
+              {periodo && <button type="button" onClick={() => { setPeriodo(''); setEstado(''); }} aria-label="Quitar filtro de mes"><X className="h-3.5 w-3.5 text-slate-400" /></button>}
+            </label>
           )}
           <FilterSelect label="Orden" value={orden} onChange={(v) => setOrden(v === 'lista' ? 'lista' : 'atraso')} opciones={[{ value: 'atraso', label: 'Más atrasados primero' }, { value: 'lista', label: 'Orden de la lista' }]} />
           {pendienteActivo && (
             <button type="button" onClick={() => setPendiente('')} aria-label={`Quitar filtro ${pendienteActivo.label}`} className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs! font-semibold! text-red-700 hover:bg-red-100">{pendienteActivo.label} <X className="h-3.5 w-3.5" /></button>
+          )}
+          {colFiltrosActivos > 0 && (
+            <button type="button" onClick={() => setColFiltros({})} aria-label="Quitar filtros de columna" className="inline-flex items-center gap-1.5 rounded-full bg-red-50 px-3 py-1.5 text-xs! font-semibold! text-red-700 hover:bg-red-100">
+              {colFiltrosActivos} filtro{colFiltrosActivos === 1 ? '' : 's'} de columna <X className="h-3.5 w-3.5" />
+            </button>
           )}
           <span className="ml-auto whitespace-nowrap rounded-full bg-[#eef4ff] px-3 py-1 text-[13px] font-semibold text-[#12295a]">{visible.length} de {total}</span>
         </div>
@@ -441,18 +596,18 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                 <tr>
                   <th className={`${TH} bg-[#eff5ff] pl-4 sm:sticky sm:left-0 sm:z-10`}>Contratista</th>
                   <th className={TH}>Acciones</th>
-                  <th className={TH}>Cargo / municipio</th>
-                  {!enCuentas ? (
-                    <>
-                      <th className={TH}>Celular</th><th className={`${TH} text-right`}>Honorarios</th><th className={TH}>Solicitud docs.</th><th className={TH}>Docs. completos</th>
-                      <th className={TH}>Solicitud jurídica</th><th className={TH}>Recepción contrato</th><th className={TH}>No. contrato</th><th className={TH}>Inicio</th><th className={TH}>Checklist</th><th className={TH}>Cuentas</th><th className={TH}>Observaciones</th>
-                    </>
-                  ) : (
-                    <>
-                      <th className={TH}>Cuenta</th><th className={TH}>Estado</th><th className={TH}>Recepción</th><th className={TH}>Devolución</th><th className={TH}>Motivo devolución</th>
-                      <th className={TH}>Corregida</th><th className={TH}>Aprobación</th><th className={TH}>Envío a pago</th><th className={TH}>Devoluciones</th>
-                    </>
-                  )}
+                  {columnas.map((col) => colVisible(col.key) && <th key={col.key} className={`${TH}${col.key === 'honorarios' ? ' text-right' : ''}`}>{col.label}</th>)}
+                </tr>
+                <tr>
+                  <th className="border-b border-blue-100 bg-[#eff5ff] px-2 py-1.5 pl-4 sm:sticky sm:left-0 sm:z-10" />
+                  <th className="border-b border-blue-100 bg-[#eff5ff] px-2 py-1.5" />
+                  {columnas.map((col) => colVisible(col.key) && (
+                    <th key={col.key} className="border-b border-blue-100 bg-[#eff5ff] px-2 py-1.5 align-top font-normal">
+                      {col.filtro && (
+                        <FiltroColumna tipo={col.filtro} value={colFiltros[col.key]} onChange={(v) => setColFiltros((prev) => ({ ...prev, [col.key]: v }))} />
+                      )}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
@@ -481,42 +636,49 @@ export const ContratacionView: React.FC<ContratacionViewProps> = ({ currentProje
                           )}
                         </div>
                       </td>
-                      <td className={`${TD} min-w-40 text-[11px]! font-semibold leading-tight`}>{c.cargo || '—'}<p className="text-[10.5px] font-normal text-slate-600">{c.municipio || '—'}</p></td>
+                      {colVisible('cargoMunicipio') && (
+                        <td className={`${TD} min-w-40 text-[11px]! font-semibold leading-tight`}>{c.cargo || '—'}<p className="text-[10.5px] font-normal text-slate-600">{c.municipio || '—'}</p></td>
+                      )}
                       {!enCuentas ? (
                         <>
-                          <td className={`${TD} whitespace-nowrap font-medium`}>{c.celular || '—'}{c.celular2 && <p className="text-[11px] text-slate-500">{c.celular2}</p>}</td>
-                          <td className={`${TD} whitespace-nowrap text-right font-bold text-[#1d4697]`}>{fmtMoney(c.honorarios)}</td>
-                          <td className={TD}>{fmtDate(c.fechaSolicitudDocumentos)}</td>
-                          <td className={TD}>
-                            <PillSelect label={`Documentos completos de ${fullName(c)}`} value={c.documentosCompletos} options={DOCUMENTOS_OPCIONES} style={DOCUMENTOS_STYLE} disabled={!editable || savingId !== null}
-                              onChange={(next) => void quickSave(c.id, { kind: 'contratista', id: Number(c.id), data: { documentosCompletos: next } })} />
-                            <Semaforo tramite={tramiteDocumentos(c, hoy)} />
-                          </td>
-                          <td className={TD}>{fmtDate(c.fechaSolicitudJuridica)}<Semaforo tramite={tramiteJuridica(c, hoy)} /></td>
-                          <td className={TD}>{fmtDate(c.fechaRecepcionContrato)}</td>
-                          <td className={`${TD} whitespace-nowrap`}>{c.numeroContrato || '—'}</td>
-                          <td className={TD}>{fmtDate(c.fechaInicio)}</td>
-                          <td className={TD}><ResumenChecklist contratista={c} onOpen={() => setDrawer({ id: c.id, tab: 'checklist' })} /><Semaforo tramite={tramiteArl(c, hoy)} prefijo="ARL" /></td>
-                          <td className={`${TD} whitespace-nowrap`}><ConteoCuentas contratista={c} /></td>
-                          <td className={TD}><Clamp text={c.observaciones} /><Semaforo tramite={tramiteSubsanacion(c.observacionesPendientes, hoy)} prefijo="Por subsanar" /></td>
+                          {colVisible('celular') && <td className={`${TD} whitespace-nowrap font-medium`}>{c.celular || '—'}{c.celular2 && <p className="text-[11px] text-slate-500">{c.celular2}</p>}</td>}
+                          {colVisible('honorarios') && <td className={`${TD} whitespace-nowrap text-right font-bold text-[#1d4697]`}>{fmtMoney(c.honorarios)}</td>}
+                          {colVisible('fechaSolicitudDocumentos') && <td className={TD}>{fmtDate(c.fechaSolicitudDocumentos)}</td>}
+                          {colVisible('documentosCompletos') && (
+                            <td className={TD}>
+                              <PillSelect label={`Documentos completos de ${fullName(c)}`} value={c.documentosCompletos} options={DOCUMENTOS_OPCIONES} style={DOCUMENTOS_STYLE} disabled={!editable || savingId !== null}
+                                onChange={(next) => void quickSave(c.id, { kind: 'contratista', id: Number(c.id), data: { documentosCompletos: next } })} />
+                              <Semaforo tramite={tramiteDocumentos(c, hoy)} />
+                            </td>
+                          )}
+                          {colVisible('fechaSolicitudJuridica') && <td className={TD}>{fmtDate(c.fechaSolicitudJuridica)}<Semaforo tramite={tramiteJuridica(c, hoy)} /></td>}
+                          {colVisible('fechaRecepcionContrato') && <td className={TD}>{fmtDate(c.fechaRecepcionContrato)}</td>}
+                          {colVisible('numeroContrato') && <td className={`${TD} whitespace-nowrap`}>{c.numeroContrato || '—'}</td>}
+                          {colVisible('fechaInicio') && <td className={TD}>{fmtDate(c.fechaInicio)}</td>}
+                          {colVisible('checklist') && <td className={TD}><ResumenChecklist contratista={c} onOpen={() => setDrawer({ id: c.id, tab: 'checklist' })} /><Semaforo tramite={tramiteArl(c, hoy)} prefijo="ARL" /></td>}
+                          {colVisible('cuentas') && <td className={`${TD} whitespace-nowrap`}><ConteoCuentas contratista={c} /></td>}
+                          {colVisible('observaciones') && <td className={TD}><Clamp text={c.observaciones} /><Semaforo tramite={tramiteSubsanacion(c.observacionesPendientes, hoy)} prefijo="Por subsanar" /></td>}
                         </>
                       ) : cuenta ? (
                         <>
-                          <td className={`${TD} whitespace-nowrap`}>No. {cuenta.numero}<p className="text-[11px] text-slate-500">{fmtPeriodo(cuenta.periodo)}</p></td>
-                          <td className={TD}>
-                            <PillSelect label={`Estado de la cuenta de ${fullName(c)}`} value={cuenta.estado} options={ESTADOS_CUENTA.filter((e) => !ESTADOS_DE_DEVOLUCION.includes(e) || e === cuenta.estado)} style={ESTADO_STYLE} disabled={!editable || savingId !== null} onChange={(next) => handleEstado(c, cuenta, next)} />
-                            <Faltantes cuenta={cuenta} onOpen={() => openRow(c)} />
-                          </td>
-                          <td className={TD}>{fmtDate(cuenta.fechaRecepcion)}</td>
-                          <td className={TD}>{fmtDate(cuenta.fechaDevolucion)}<Semaforo tramite={tramiteCuenta(cuenta, hoy)} /></td>
-                          <td className={TD}><Clamp text={cuenta.motivoDevolucion} /></td>
-                          <td className={TD}>{fmtDate(cuenta.fechaRecepcionCorregida)}</td>
-                          <td className={TD}>{fmtDate(cuenta.fechaAprobacion)}</td>
-                          <td className={TD}>{fmtDate(cuenta.fechaEnvioPago)}</td>
-                          <td className={TD}><ResumenDevoluciones devoluciones={cuenta.devoluciones} /></td>
+                          {colVisible('cuenta') && <td className={`${TD} whitespace-nowrap`}>No. {cuenta.numero}<p className="text-[11px] text-slate-500">{fmtPeriodo(cuenta.periodo)}</p></td>}
+                          {colVisible('estado') && (
+                            <td className={TD}>
+                              <PillSelect label={`Estado de la cuenta de ${fullName(c)}`} value={cuenta.estado} options={ESTADOS_CUENTA.filter((e) => !ESTADOS_DE_DEVOLUCION.includes(e) || e === cuenta.estado)} style={ESTADO_STYLE} disabled={!editable || savingId !== null} onChange={(next) => handleEstado(c, cuenta, next)} />
+                              <Faltantes cuenta={cuenta} onOpen={() => openRow(c)} />
+                            </td>
+                          )}
+                          {colVisible('fechaRecepcion') && <td className={TD}>{fmtDate(cuenta.fechaRecepcion)}</td>}
+                          {colVisible('fechaDevolucion') && <td className={TD}>{fmtDate(cuenta.fechaDevolucion)}<Semaforo tramite={tramiteCuenta(cuenta, hoy)} /></td>}
+                          {colVisible('motivoDevolucion') && <td className={TD}><Clamp text={cuenta.motivoDevolucion} /></td>}
+                          {colVisible('fechaRecepcionCorregida') && <td className={TD}>{fmtDate(cuenta.fechaRecepcionCorregida)}</td>}
+                          {colVisible('fechaAprobacionEjecucion') && <td className={TD}>{fmtDate(cuenta.fechaAprobacionEjecucion)}</td>}
+                          {colVisible('fechaAprobacionJuridica') && <td className={TD}>{fmtDate(cuenta.fechaAprobacionJuridica)}</td>}
+                          {colVisible('fechaEnvioPago') && <td className={TD}>{fmtDate(cuenta.fechaEnvioPago)}</td>}
+                          {colVisible('devoluciones') && <td className={TD}><ResumenDevoluciones devoluciones={cuenta.devoluciones} /></td>}
                         </>
                       ) : (
-                        <td className={`${TD} text-slate-400`} colSpan={9}>
+                        <td className={`${TD} text-slate-400`} colSpan={colSpanSinCuenta}>
                           {SIN_CUENTA}{periodo ? ` en ${fmtPeriodo(periodo)}` : ''}
                           {editable && <button type="button" onClick={() => setDrawer({ id: c.id, cuenta: { id: null, form: { periodo: periodo || todayIso().slice(0, 7) } } })} className="ml-2 text-xs! font-semibold! text-blue-700 hover:underline">Agregar</button>}
                         </td>
@@ -615,6 +777,48 @@ const Kpi: React.FC<{
   );
 };
 
+// El control de la fila de filtros bajo el encabezado, según el tipo de esa columna.
+const FiltroColumna: React.FC<{
+  tipo: TipoFiltroColumna;
+  value: string | FiltroFecha | FiltroNumero | undefined;
+  onChange: (v: string | FiltroFecha | FiltroNumero) => void;
+}> = ({ tipo, value, onChange }) => {
+  const inputClass = 'rounded-lg border border-blue-100 bg-white text-slate-700 outline-none focus:border-blue-500';
+  if (tipo === 'texto') {
+    return <input type="text" value={(value as string) ?? ''} onChange={(e) => onChange(e.target.value)} placeholder="Buscar..." className={`${inputClass} w-full min-w-[6.5rem] px-2 py-1 text-[11px]!`} />;
+  }
+  if (tipo === 'numero') {
+    const v = (value as FiltroNumero) ?? { min: '', max: '' };
+    return (
+      <div className="flex items-center gap-1">
+        <input type="number" value={v.min} onChange={(e) => onChange({ ...v, min: e.target.value })} placeholder="Mín" className={`${inputClass} w-14 px-1.5 py-1 text-[10.5px]!`} />
+        <span className="text-slate-400">–</span>
+        <input type="number" value={v.max} onChange={(e) => onChange({ ...v, max: e.target.value })} placeholder="Máx" className={`${inputClass} w-14 px-1.5 py-1 text-[10.5px]!`} />
+      </div>
+    );
+  }
+  if (tipo === 'fecha') {
+    const v = (value as FiltroFecha) ?? { desde: '', hasta: '' };
+    return (
+      <div className="flex items-center gap-1">
+        <input type="date" value={v.desde} onChange={(e) => onChange({ ...v, desde: e.target.value })} className={`${inputClass} w-[6.4rem] px-1 py-1 text-[10px]!`} />
+        <span className="text-slate-400">–</span>
+        <input type="date" value={v.hasta} onChange={(e) => onChange({ ...v, hasta: e.target.value })} className={`${inputClass} w-[6.4rem] px-1 py-1 text-[10px]!`} />
+      </div>
+    );
+  }
+  const opciones = tipo === 'checklist'
+    ? [{ value: '', label: 'Checklist: todos' }, { value: 'completo', label: 'Completo' }, { value: 'incompleto', label: 'Incompleto' }]
+    : tipo === 'cuentasPrevistas'
+    ? [{ value: '', label: 'Cuentas: todas' }, { value: 'coincide', label: 'Coincide con lo esperado' }, { value: 'no_coincide', label: 'No coincide' }]
+    : [{ value: '', label: 'Devoluciones: todas' }, { value: 'con', label: 'Con devolución' }, { value: 'sin', label: 'Sin devolución' }];
+  return (
+    <select value={(value as string) ?? ''} onChange={(e) => onChange(e.target.value)} className={`${inputClass} w-full px-1.5 py-1 text-[10.5px]! font-semibold!`}>
+      {opciones.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
+};
+
 const FilterSelect: React.FC<{ label: string; value: string; onChange: (value: string) => void; opciones: Opcion[] }> = (props) => (
   <ListaDesplegable {...props} className="max-w-40 rounded-xl border border-blue-100 bg-white py-2 pl-3 pr-2.5 text-[12px]! font-semibold! text-[#12295a] outline-none focus:border-blue-500 2xl:max-w-48" />
 );
@@ -651,16 +855,33 @@ const ConteoCuentas: React.FC<{ contratista: Contratista }> = ({ contratista: c 
 };
 
 // "3/4" del checklist; al pasar el cursor, lo que falta. Abre la pestaña.
+// Una observación sin subsanar que mencione "ARL" es la señal de que el
+// trámite está en curso con algún problema -- no que no se ha empezado.
+const tieneNovedadArl = (c: Pick<Contratista, 'observaciones'>) =>
+  (c.observaciones || '').split('\n').some((linea) => !linea.includes('— Subsanada') && /arl/i.test(linea));
+
 const ResumenChecklist: React.FC<{ contratista: Contratista; onOpen: () => void }> = ({ contratista, onOpen }) => {
   const hechos = avanceChecklist(contratista);
   const total = CHECKLIST_CONTRATISTA.length;
   const faltan = CHECKLIST_CONTRATISTA.filter((punto) => !contratista.checklist?.[punto.key]).map((punto) => punto.label);
+  const sinArl = !contratista.checklist?.arl;
+  const conNovedadArl = sinArl && tieneNovedadArl(contratista);
   return (
-    <button type="button" onClick={onOpen} title={faltan.length ? `Falta: ${faltan.join(', ')}` : 'Checklist completo'}
-      aria-label={`Checklist de ${fullName(contratista)}: ${hechos} de ${total}`}
-      className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px]! font-bold! ${hechos === total ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
-      {hechos}/{total}
-    </button>
+    <div className="flex flex-col items-start gap-1">
+      <button type="button" onClick={onOpen} title={faltan.length ? `Falta: ${faltan.join(', ')}` : 'Checklist completo'}
+        aria-label={`Checklist de ${fullName(contratista)}: ${hechos} de ${total}`}
+        className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px]! font-bold! ${hechos === total ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-amber-200 bg-amber-50 text-amber-700'}`}>
+        {hechos}/{total}
+      </button>
+      {sinArl && (
+        <span
+          title={conNovedadArl ? 'Tiene una observación sin subsanar que menciona la ARL' : 'No tiene ninguna observación sobre la ARL: el trámite no se ha empezado'}
+          className={`whitespace-nowrap rounded-full border px-1.5 py-0.5 text-[10px]! font-semibold! ${conNovedadArl ? 'border-orange-200 bg-orange-50 text-orange-700' : 'border-slate-200 bg-slate-50 text-slate-500'}`}
+        >
+          ARL: {conNovedadArl ? 'con novedad' : 'sin iniciar'}
+        </span>
+      )}
+    </div>
   );
 };
 

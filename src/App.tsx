@@ -416,8 +416,13 @@ export default function App() {
   // (AuthContext.tsx redirige a un admin si esa conexión compartida no
   // estaba sana) -- un toast de confirmación en vez de un aterrizaje mudo.
   useEffect(() => {
-    if (new URLSearchParams(window.location.search).get('drive') === 'connected') {
+    const driveResult = new URLSearchParams(window.location.search).get('drive');
+    if (driveResult === 'connected') {
       showToast('Conexión con Google renovada.', 'success');
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (driveResult === 'no-autorizado') {
+      // La conexión compartida de Google solo la puede cambiar un administrador.
+      showToast('Solo un administrador puede cambiar la conexión de Google de la app.', 'info');
       window.history.replaceState({}, '', window.location.pathname);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

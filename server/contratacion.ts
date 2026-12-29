@@ -25,7 +25,8 @@ type SqlClient = ReturnType<typeof import('@neondatabase/serverless').neon>;
 
 const KINDS = [
   'contratacionProyectos', 'contratacion', 'contratista', 'contratacionCuenta',
-  'contratacionGenerar', 'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
+  'contratacionImport', 'contratacionHoja', 'contratacionDocumentos', 'contratacionArchivo',
+  'contratistaDocumentosGenerales', 'contratistaDocumentoArchivo',
   'contratacionObservacion', 'contratacionHistorial', 'contratacionDevolucion', 'contratacionChecklist',
   'contratistaHistorial', 'contratistaObservacion', 'contratacionCertificado',
   'contratacionArl', 'contratacionArlCampo', 'contratacionNovedadArl', 'arlEmpresa', 'arlAfiliacion',
@@ -87,6 +88,16 @@ function parseOption(value: unknown, options: readonly string[], fallback: strin
 const normalizeCedula = (value: unknown) => text(value).replace(/[.\s]/g, '');
 const normalizeName = (nombres: unknown, apellidos: unknown) => normalizeText(`${text(nombres)} ${text(apellidos)}`);
 
+// Se guarda normalizado (siempre como enlace de carpeta), para que no
+// importe si lo que se pegó trae parámetros extra como "?usp=sharing".
+function parseCarpetaDrive(value: unknown): string {
+  const raw = text(value);
+  if (!raw) return '';
+  const id = idDeEnlaceDrive(raw);
+  if (!id) throw new HttpError(400, 'La carpeta de Drive no es un enlace válido (https://drive.google.com/drive/folders/…).');
+  return `https://drive.google.com/drive/folders/${id}`;
+}
+
 function parseContratista(data: any) {
   const nombres = text(data?.nombres);
   if (!nombres) throw new HttpError(400, 'Los nombres son obligatorios.');
@@ -111,6 +122,7 @@ function parseContratista(data: any) {
     fechaLiquidacion: parseDate(data?.fechaLiquidacion, 'Liquidación anticipada'),
     motivoLiquidacion: text(data?.motivoLiquidacion),
     observaciones: text(data?.observaciones),
+    carpetaDrive: parseCarpetaDrive(data?.carpetaDrive),
     datosArl: parseDatosArl(data),
   };
 }
@@ -126,6 +138,8 @@ function parseDatosArl(data: any): DatosArl {
   };
   const correo = text(valor('correo'));
   if (correo && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(correo)) throw new HttpError(400, `El correo "${correo}" no es válido.`);
+  const actividadEconomica = text(valor('actividadEconomica'));
+  if (actividadEconomica && !/^\d{7}$/.test(actividadEconomica)) throw new HttpError(400, 'La actividad económica tiene 7 dígitos.');
   return {
     ...DATOS_ARL_VACIOS,
     tipoDocumento: opcion('tipoDocumento', TIPOS_DOCUMENTO_ARL, 'Tipo de documento'),
@@ -135,6 +149,7 @@ function parseDatosArl(data: any): DatosArl {
     direccion: text(valor('direccion')),
     municipioResidencia: text(valor('municipioResidencia')),
     afp: opcion('afp', AFPS_ARL, 'AFP'),
+    actividadEconomica,
   };
 }
 
@@ -199,6 +214,72 @@ function validarFechasContrato(c: { fechaInicio: string | null; fechaFin: string
   if (c.fechaLiquidacion && c.fechaFin && c.fechaLiquidacion >= c.fechaFin) throw new HttpError(400, 'La liquidación anticipada debe ser antes de la fecha de fin del contrato.');
 }
 
+// No se puede abrir una cuenta nueva mientras tenga una anterior sin
+// radicar: se radican en orden, una por una.
+async function assertSinPendientesAntes(sql: SqlClient, contratistaId: number, periodo: string) {
+  const [pendiente] = (await sql`
+    SELECT TO_CHAR(periodo, 'YYYY-MM') AS periodo FROM cuentas_cobro
+    WHERE contratista_id = ${contratistaId} AND periodo < ${periodo}::date AND estado = 'Pendiente por radicar'
+    ORDER BY periodo LIMIT 1
+  `) as any[];
+  if (pendiente) throw new HttpError(409, `Esta persona todavía tiene sin radicar la cuenta de ${fmtPeriodoEs(pendiente.periodo)}. Radícala antes de abrir una nueva.`);
+}
+
+function fmtPeriodoEs(periodo: string): string {
+  const [y, m] = periodo.split('-');
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  return `${MESES[Number(m) - 1] ?? m} ${y}`;
+}
+
+// Abre la cuenta del mes ("Pendiente por radicar") para todo el personal de
+// ese proyecto que aún no la tiene. Quien inicia después de ese mes, o
+// terminó (o se liquidó) antes, queda por fuera; y quien todavía tiene una
+// cuenta anterior sin radicar tampoco (se radican en orden, una por una).
+// El INSERT es idempotente (ON CONFLICT DO NOTHING): repetirlo no duplica
+// nada, así que el barrido automático puede llamarlo todos los días del mes.
+async function generarCuentasDelMes(sql: SqlClient, projectId: number, periodo: string) {
+  return (await sql`
+    INSERT INTO cuentas_cobro (contratista_id, numero, periodo)
+    SELECT c.contratista_id, COALESCE((SELECT MAX(cc.numero) FROM cuentas_cobro cc WHERE cc.contratista_id = c.contratista_id), 0) + 1, ${periodo}::date
+    FROM contratistas c
+    WHERE c.proyecto_id = ${projectId}
+      AND (c.fecha_inicio IS NULL OR c.fecha_inicio < (${periodo}::date + INTERVAL '1 month'))
+      AND (COALESCE(c.fecha_liquidacion, c.fecha_fin) IS NULL OR COALESCE(c.fecha_liquidacion, c.fecha_fin) >= ${periodo}::date)
+      AND NOT EXISTS (
+        SELECT 1 FROM cuentas_cobro cc2
+        WHERE cc2.contratista_id = c.contratista_id AND cc2.periodo < ${periodo}::date AND cc2.estado = 'Pendiente por radicar'
+      )
+    ON CONFLICT (contratista_id, periodo) DO NOTHING
+    RETURNING cuenta_id AS id
+  `) as any[];
+}
+
+function colombiaMonthStart(): string {
+  const d = new Date(Date.now() - 5 * 60 * 60 * 1000); // hora Colombia (UTC-5 todo el año)
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`;
+}
+
+// Llamado por el barrido automático (cron cada 15 min, server/sweep-config no
+// aplica: no es un chequeo diario de hora sino un INSERT idempotente que da
+// igual repetir) en vez del botón manual "Abrir cuentas del mes" que existía
+// antes. De paso resuelve solo, sin que un admin tenga que volver a entrar,
+// a quien se vuelve elegible a mitad de mes (ej. alguien cuya fecha de fin
+// se completó después de que ya había corrido la generación de ese mes).
+export async function handleContratacionGeneracionAutomatica(sql: SqlClient) {
+  const periodo = colombiaMonthStart();
+  const proyectos = (await sql`SELECT proyecto_id AS id FROM contratacion_proyectos`) as any[];
+  const resultado: { projectId: number; creadas: number }[] = [];
+  for (const { id } of proyectos) {
+    const projectId = Number(id);
+    const rows = await generarCuentasDelMes(sql, projectId, periodo);
+    if (rows.length > 0) {
+      await registrar(sql, null, rows.map((row: any) => ({ cuentaId: Number(row.id), accion: 'creada', detalle: 'Al abrir las cuentas del mes (automático)' })));
+    }
+    resultado.push({ projectId, creadas: rows.length });
+  }
+  return { periodo, proyectos: resultado };
+}
+
 function parseCuenta(data: any) {
   return {
     estado: parseOption(data?.estado, ESTADOS_CUENTA, 'Pendiente por radicar', 'Estado de la cuenta'),
@@ -206,7 +287,8 @@ function parseCuenta(data: any) {
     fechaDevolucion: parseDate(data?.fechaDevolucion, 'Devolución'),
     motivoDevolucion: text(data?.motivoDevolucion),
     fechaRecepcionCorregida: parseDate(data?.fechaRecepcionCorregida, 'Recepción de la cuenta corregida'),
-    fechaAprobacion: parseDate(data?.fechaAprobacion, 'Aprobación'),
+    fechaAprobacionEjecucion: parseDate(data?.fechaAprobacionEjecucion, 'Aprobación del área de ejecución'),
+    fechaAprobacionJuridica: parseDate(data?.fechaAprobacionJuridica, 'Aprobación del área jurídica'),
     fechaEnvioPago: parseDate(data?.fechaEnvioPago, 'Envío a pago'),
     observaciones: text(data?.observaciones),
   };
@@ -237,6 +319,7 @@ const fetchContratistas = (sql: SqlClient, projectId: number, id: number | null 
     TO_CHAR(fecha_liquidacion, 'YYYY-MM-DD') AS "fechaLiquidacion",
     motivo_liquidacion AS "motivoLiquidacion",
     observaciones,
+    carpeta_drive AS "carpetaDrive",
     datos_arl AS "datosArl",
     -- Cada punto marcado, con el nombre de quien lo marcó.
     (SELECT COALESCE(jsonb_object_agg(e.key, e.value || jsonb_build_object('nombre', COALESCE(u.nombre, ''))), '{}'::jsonb)
@@ -252,7 +335,8 @@ const fetchCuentas = (sql: SqlClient, projectId: number, id: number | null = nul
     TO_CHAR(cc.fecha_devolucion, 'YYYY-MM-DD') AS "fechaDevolucion",
     cc.motivo_devolucion AS "motivoDevolucion",
     TO_CHAR(cc.fecha_recepcion_corregida, 'YYYY-MM-DD') AS "fechaRecepcionCorregida",
-    TO_CHAR(cc.fecha_aprobacion, 'YYYY-MM-DD') AS "fechaAprobacion",
+    TO_CHAR(cc.fecha_aprobacion_ejecucion, 'YYYY-MM-DD') AS "fechaAprobacionEjecucion",
+    TO_CHAR(cc.fecha_aprobacion_juridica, 'YYYY-MM-DD') AS "fechaAprobacionJuridica",
     TO_CHAR(cc.fecha_envio_pago, 'YYYY-MM-DD') AS "fechaEnvioPago",
     cc.observaciones
   FROM cuentas_cobro cc JOIN contratistas c ON c.contratista_id = cc.contratista_id
@@ -358,11 +442,11 @@ export async function handleContratacion(
           INSERT INTO contratistas (proyecto_id, numero, nombres, apellidos, cedula, celular, celular2, cargo, municipio, eps,
             fecha_expedicion_cedula, honorarios_mensuales,
             fecha_solicitud_documentos, documentos_completos, fecha_solicitud_juridica, fecha_recepcion_contrato, numero_contrato, fecha_inicio,
-            fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones, datos_arl)
+            fecha_fin, fecha_liquidacion, motivo_liquidacion, observaciones, carpeta_drive, datos_arl)
           SELECT ${projectId}::bigint, COALESCE(MAX(numero), 0) + 1, ${c.nombres}, ${c.apellidos}, ${c.cedula}, ${c.celular}, ${c.celular2},
             ${c.cargo}, ${c.municipio}, ${c.eps}, ${c.fechaExpedicionCedula}::date, ${c.honorarios}::numeric, ${c.fechaSolicitudDocumentos}::date, ${c.documentosCompletos},
             ${c.fechaSolicitudJuridica}::date, ${c.fechaRecepcionContrato}::date, ${c.numeroContrato}, ${c.fechaInicio}::date,
-            ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}, ${JSON.stringify(c.datosArl)}::jsonb
+            ${c.fechaFin}::date, ${c.fechaLiquidacion}::date, ${c.motivoLiquidacion}, ${c.observaciones}, ${c.carpetaDrive}, ${JSON.stringify(c.datosArl)}::jsonb
           FROM contratistas WHERE proyecto_id = ${projectId}::bigint
           RETURNING contratista_id AS id
         `) as any[];
@@ -392,7 +476,7 @@ export async function handleContratacion(
             fecha_solicitud_juridica = ${c.fechaSolicitudJuridica}::date, fecha_recepcion_contrato = ${c.fechaRecepcionContrato}::date,
             numero_contrato = ${c.numeroContrato}, fecha_inicio = ${c.fechaInicio}::date,
             fecha_fin = ${c.fechaFin}::date, fecha_liquidacion = ${c.fechaLiquidacion}::date, motivo_liquidacion = ${c.motivoLiquidacion},
-            observaciones = ${c.observaciones}, datos_arl = ${JSON.stringify(c.datosArl)}::jsonb, updated_at = NOW()
+            observaciones = ${c.observaciones}, carpeta_drive = ${c.carpetaDrive}, datos_arl = ${JSON.stringify(c.datosArl)}::jsonb, updated_at = NOW()
           WHERE contratista_id = ${id}
         `;
         // Si cambiaron las fechas del contrato (prórroga, terminación
@@ -414,13 +498,14 @@ export async function handleContratacion(
         const contratistaId = parseId(data.contratistaId, 'El contratista');
         await assertProject(await projectOfContratista(sql, contratistaId));
         const periodo = parsePeriodo(data.periodo);
+        await assertSinPendientesAntes(sql, contratistaId, periodo);
         const c = parseCuentaCompleta(data);
         const [row] = (await sql`
           INSERT INTO cuentas_cobro (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
-            fecha_recepcion_corregida, fecha_aprobacion, fecha_envio_pago, observaciones)
+            fecha_recepcion_corregida, fecha_aprobacion_ejecucion, fecha_aprobacion_juridica, fecha_envio_pago, observaciones)
           SELECT ${contratistaId}::bigint, COALESCE(MAX(numero), 0) + 1, ${periodo}::date, ${c.estado}, ${c.fechaRecepcion}::date,
-            ${c.fechaDevolucion}::date, ${c.motivoDevolucion}, ${c.fechaRecepcionCorregida}::date, ${c.fechaAprobacion}::date,
-            ${c.fechaEnvioPago}::date, ${c.observaciones}
+            ${c.fechaDevolucion}::date, ${c.motivoDevolucion}, ${c.fechaRecepcionCorregida}::date, ${c.fechaAprobacionEjecucion}::date,
+            ${c.fechaAprobacionJuridica}::date, ${c.fechaEnvioPago}::date, ${c.observaciones}
           FROM cuentas_cobro WHERE contratista_id = ${contratistaId}::bigint
           RETURNING cuenta_id AS id
         `) as any[];
@@ -462,7 +547,8 @@ export async function handleContratacion(
         await sql`
           UPDATE cuentas_cobro SET periodo = ${periodo}::date, estado = ${c.estado}, fecha_recepcion = ${c.fechaRecepcion}::date,
             fecha_devolucion = ${c.fechaDevolucion}::date, motivo_devolucion = ${c.motivoDevolucion},
-            fecha_recepcion_corregida = ${c.fechaRecepcionCorregida}::date, fecha_aprobacion = ${c.fechaAprobacion}::date,
+            fecha_recepcion_corregida = ${c.fechaRecepcionCorregida}::date, fecha_aprobacion_ejecucion = ${c.fechaAprobacionEjecucion}::date,
+            fecha_aprobacion_juridica = ${c.fechaAprobacionJuridica}::date,
             fecha_envio_pago = ${c.fechaEnvioPago}::date, observaciones = ${c.observaciones}, updated_at = NOW()
           WHERE cuenta_id = ${id}
         `;
@@ -502,27 +588,6 @@ export async function handleContratacion(
         await sql`DELETE FROM cuentas_cobro WHERE cuenta_id = ${id}`;
         return ok({ id: String(id) });
       }
-    }
-
-    // Abre de una vez la cuenta del mes ("Pendiente por radicar") para todo
-    // el personal que aún no la tiene. Quien inicia después de ese mes, o
-    // terminó (o se liquidó) antes, queda por fuera.
-    if (kind === 'contratacionGenerar' && request.method === 'POST') {
-      const projectId = parseId(data.projectId, 'El proyecto');
-      await assertProject(projectId);
-      const periodo = parsePeriodo(data.periodo);
-      const rows = (await sql`
-        INSERT INTO cuentas_cobro (contratista_id, numero, periodo)
-        SELECT c.contratista_id, COALESCE((SELECT MAX(cc.numero) FROM cuentas_cobro cc WHERE cc.contratista_id = c.contratista_id), 0) + 1, ${periodo}::date
-        FROM contratistas c
-        WHERE c.proyecto_id = ${projectId}
-          AND (c.fecha_inicio IS NULL OR c.fecha_inicio < (${periodo}::date + INTERVAL '1 month'))
-          AND (COALESCE(c.fecha_liquidacion, c.fecha_fin) IS NULL OR COALESCE(c.fecha_liquidacion, c.fecha_fin) >= ${periodo}::date)
-        ON CONFLICT (contratista_id, periodo) DO NOTHING
-        RETURNING cuenta_id AS id
-      `) as any[];
-      await registrar(sql, autor, rows.map((row) => ({ cuentaId: row.id, accion: 'creada', detalle: 'Al abrir las cuentas del mes' })));
-      return ok({ created: rows.length }, 201);
     }
 
     // Hoja de Google Sheets vinculada al proyecto: GET trae el enlace
@@ -755,10 +820,6 @@ export async function handleContratacion(
         'tipoDocumento', 'fechaNacimiento', 'sexo', 'correo', 'direccion', 'municipioResidencia', 'afp', 'actividadEconomica'];
       const cambios = Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => PERMITIDOS.includes(key)));
       if (!Object.keys(cambios).length) throw new HttpError(400, 'No hay datos para guardar.');
-      if ('actividadEconomica' in cambios) {
-        const actividad = text(cambios.actividadEconomica);
-        if (actividad && !/^\d{7}$/.test(actividad)) throw new HttpError(400, 'La actividad económica tiene 7 dígitos.');
-      }
       const [current] = await fetchContratistas(sql, projectId, id);
       const c = parseContratista({ ...current, ...cambios, observaciones: current.observaciones });
       validarFechasContrato(c);
@@ -940,7 +1001,7 @@ export async function handleContratacion(
       const mes = parseId(data.mes, 'El mes');
       const anio = parseId(data.anio, 'El año');
       if (mes < 1 || mes > 12) throw new HttpError(400, 'El mes no es válido.');
-      if (portal !== 'soi') throw new HttpError(400, 'Portal no soportado.');
+      if (!NOMBRE_PORTAL[portal]) throw new HttpError(400, 'Portal no soportado.');
       // Sin cédula o EPS en la ficha, se usan las de la planilla ya leída de
       // esta cuenta (igual que en la pantalla). El código de la EPS de la
       // planilla se usa siempre: es con lo que se busca la EPS en ACH SOI.
@@ -953,7 +1014,7 @@ export async function handleContratacion(
       if (!vinculo || !vinculo.esCarpeta) {
         throw new HttpError(400, 'Esta cuenta no tiene una carpeta de Drive vinculada (pestaña Documentos) -- vincúlala antes de subir el certificado.');
       }
-      const nombreArchivo = nombreCertificado(cedula, anio, mes);
+      const nombreArchivo = nombreCertificado(portal, cedula, anio, mes);
       const subir = async (contenido: Buffer, detalle: string) => {
         const { token } = await cuentaDeGoogleConectada(sql, request);
         const subido = await guardarEnCarpeta(token, vinculo.driveId, nombreArchivo, contenido);
@@ -961,18 +1022,24 @@ export async function handleContratacion(
         return ok({ nombreArchivo, enlace: subido.webViewLink, reemplazado: subido.reemplazado });
       };
 
-      // El PDF lo descargó la persona en ACH SOI (en su navegador, con el
-      // userscript soi-certificado-autofill.user.js) y la pestaña de la app
-      // lo manda aquí: ver recibirCertificado en CertificadoAportes.tsx.
+      // El PDF lo descargó la persona -- sola (ACH SOI, con el userscript
+      // soi-certificado-autofill.user.js que manda el PDF aquí, ver
+      // recibirCertificado en CertificadoAportes.tsx) o a mano (Aportes en
+      // Línea y Asopagos tienen captcha: no hay forma de automatizar la
+      // descarga, así que la persona la adjunta desde la app).
       if (data.archivoBase64 !== undefined) {
         const contenido = Buffer.from(String(data.archivoBase64), 'base64');
         if (contenido.length > MAX_CERTIFICADO) throw new HttpError(413, 'El certificado pesa más de 3 MB.');
-        if (contenido.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Lo que llegó de ACH SOI no es un PDF.');
-        return await subir(contenido, 'Subió a Drive el certificado de aportes descargado de ACH SOI');
+        if (contenido.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(400, 'Eso no es un PDF.');
+        return await subir(contenido, `Subió a Drive el certificado de aportes descargado de ${NOMBRE_PORTAL[portal]}`);
       }
 
-      // Consulta desde el servidor (hoy ACH SOI la bloquea, ver
-      // contratacion-certificados.ts).
+      // Consulta desde el servidor: solo para ACH SOI (hoy la bloquea, ver
+      // contratacion-certificados.ts); los otros dos portales tienen captcha
+      // y solo se pueden adjuntar a mano (ver arriba).
+      if (portal !== 'soi') {
+        throw new HttpError(400, `${NOMBRE_PORTAL[portal]} no se puede consultar desde el servidor: descarga el PDF en el portal y adjúntalo aquí.`);
+      }
       const eps = deLaPlanilla.eps || contratista.eps;
       if (!eps && !deLaPlanilla.epsCodigo) throw new HttpError(400, 'Esta persona no tiene EPS registrada (pestaña Datos del contratista) y no se pudo leer de la planilla.');
       try {
@@ -991,6 +1058,76 @@ export async function handleContratacion(
       const cuentaId = parseId(request.method === 'GET' ? request.query.cuentaId : data.cuentaId, 'La cuenta');
       await assertProject(await projectOfCuenta(sql, cuentaId));
       return await documentosDeCuenta(request, response, sql, kind, cuentaId, data, autor);
+    }
+
+    // Cédula, RUT, certificación bancaria... los generales del contratista
+    // (viven en su carpeta, no en la de ninguna cuenta en particular): para
+    // verlos desde su ficha, sin tener que entrar a una cuenta.
+    if (kind === 'contratistaDocumentosGenerales' && request.method === 'GET') {
+      const contratistaId = parseId(request.query.contratistaId, 'El contratista');
+      await assertProject(await projectOfContratista(sql, contratistaId));
+      const fileId = text(request.query.fileId);
+      if (fileId) return ok({ texto: await textoDocumentoGeneral(sql, contratistaId, fileId) });
+      return ok(await fetchDocumentosGenerales(sql, contratistaId));
+    }
+
+    // Leer (o releer) la carpeta de Drive del contratista -- para quien
+    // todavía no tiene ninguna cuenta vinculada, que si no se queda sin
+    // forma de traer sus generales a Documentos generales.
+    if (kind === 'contratistaDocumentosGenerales' && request.method === 'POST' && data.contratistaId !== undefined) {
+      const contratistaId = parseId(data.contratistaId, 'El contratista');
+      await assertProject(await projectOfContratista(sql, contratistaId));
+      const { token, email } = await cuentaDeGoogleConectada(sql, request);
+      await leerCarpetaDelContratista(sql, contratistaId, token, email, Date.now());
+      return ok(await fetchDocumentosGenerales(sql, contratistaId));
+    }
+
+    // Lo mismo, pero para todos los contratistas del proyecto que tengan
+    // carpeta_drive de una vez -- así no hay que abrir la ficha de cada uno
+    // (p. ej. los recién asignados en un backfill). Presupuesto de tiempo
+    // compartido entre todos: si no alcanza a todos, la pantalla repite la
+    // petición con continuar=true hasta que listo sea true.
+    if (kind === 'contratistaDocumentosGenerales' && request.method === 'POST' && data.contratistaId === undefined) {
+      const projectId = parseId(data.projectId, 'El proyecto');
+      await assertProject(projectId);
+      const { token, email } = await cuentaDeGoogleConectada(sql, request);
+      const pendientes = (await sql`
+        SELECT contratista_id AS id FROM contratistas
+        WHERE proyecto_id = ${projectId} AND carpeta_drive <> '' ORDER BY contratista_id
+      `) as any[];
+      const inicio = Date.now();
+      let procesados = 0;
+      for (const { id } of pendientes) {
+        await leerCarpetaDelContratista(sql, Number(id), token, email, inicio);
+        procesados += 1;
+        if (Date.now() - inicio > PRESUPUESTO_LECTURA_MS) break;
+      }
+      return ok({ total: pendientes.length, procesados, listo: procesados === pendientes.length });
+    }
+
+    // Verlo (igual que contratacionArchivo, pero validado contra los
+    // generales del contratista en vez de los de una cuenta).
+    if (kind === 'contratistaDocumentoArchivo' && request.method === 'GET') {
+      const contratistaId = parseId(request.query.contratistaId, 'El contratista');
+      await assertProject(await projectOfContratista(sql, contratistaId));
+      const fileId = text(request.query.fileId);
+      if (!(await existeDocumentoGeneral(sql, contratistaId, fileId))) {
+        throw new HttpError(404, 'Ese documento ya no está en la carpeta del contratista.');
+      }
+      const { token } = await cuentaDeGoogleConectada(sql, request);
+      try {
+        const archivo = await metadatos(token, fileId);
+        const { tipo, contenido } = await descargarParaVer(token, archivo);
+        response.setHeader('Content-Type', tipo);
+        response.setHeader('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(archivo.name)}`);
+        response.setHeader('Cache-Control', 'private, max-age=300');
+        response.setHeader('X-Content-Type-Options', 'nosniff');
+        response.setHeader('Content-Security-Policy', 'sandbox');
+        return response.status(200).send(contenido);
+      } catch (error) {
+        if (error instanceof DriveError && (error.status === 413 || error.status === 415)) throw new HttpError(error.status, error.message);
+        errorDeEnlace(error, '');
+      }
     }
 
     // Importación de la plantilla. Agrega a quien falta y, a quien ya existe,
@@ -1048,11 +1185,11 @@ export async function handleContratacion(
             WHERE jsonb_typeof(src.cuenta) = 'object'
           )
           INSERT INTO cuentas_cobro AS cc (contratista_id, numero, periodo, estado, fecha_recepcion, fecha_devolucion, motivo_devolucion,
-            fecha_recepcion_corregida, fecha_aprobacion, fecha_envio_pago, observaciones)
+            fecha_recepcion_corregida, fecha_aprobacion_ejecucion, fecha_aprobacion_juridica, fecha_envio_pago, observaciones)
           SELECT d.contratista_id, COALESCE((SELECT MAX(p.numero) FROM cuentas_cobro p WHERE p.contratista_id = d.contratista_id), 0) + 1,
             ${periodo}::date, d.cuenta->>'estado', (d.cuenta->>'fechaRecepcion')::date, (d.cuenta->>'fechaDevolucion')::date,
-            d.cuenta->>'motivoDevolucion', (d.cuenta->>'fechaRecepcionCorregida')::date, (d.cuenta->>'fechaAprobacion')::date,
-            (d.cuenta->>'fechaEnvioPago')::date, d.cuenta->>'observaciones'
+            d.cuenta->>'motivoDevolucion', (d.cuenta->>'fechaRecepcionCorregida')::date, (d.cuenta->>'fechaAprobacionEjecucion')::date,
+            (d.cuenta->>'fechaAprobacionJuridica')::date, (d.cuenta->>'fechaEnvioPago')::date, d.cuenta->>'observaciones'
           FROM destino d
           ON CONFLICT (contratista_id, periodo) DO UPDATE SET
             estado = CASE WHEN cc.estado = 'Pendiente por radicar' THEN EXCLUDED.estado ELSE cc.estado END,
@@ -1060,7 +1197,8 @@ export async function handleContratacion(
             fecha_devolucion = COALESCE(cc.fecha_devolucion, EXCLUDED.fecha_devolucion),
             motivo_devolucion = CASE WHEN cc.motivo_devolucion = '' THEN EXCLUDED.motivo_devolucion ELSE cc.motivo_devolucion END,
             fecha_recepcion_corregida = COALESCE(cc.fecha_recepcion_corregida, EXCLUDED.fecha_recepcion_corregida),
-            fecha_aprobacion = COALESCE(cc.fecha_aprobacion, EXCLUDED.fecha_aprobacion),
+            fecha_aprobacion_ejecucion = COALESCE(cc.fecha_aprobacion_ejecucion, EXCLUDED.fecha_aprobacion_ejecucion),
+            fecha_aprobacion_juridica = COALESCE(cc.fecha_aprobacion_juridica, EXCLUDED.fecha_aprobacion_juridica),
             fecha_envio_pago = COALESCE(cc.fecha_envio_pago, EXCLUDED.fecha_envio_pago),
             observaciones = CASE WHEN cc.observaciones = '' THEN EXCLUDED.observaciones ELSE cc.observaciones END,
             updated_at = NOW()
@@ -1281,6 +1419,166 @@ async function cuentaDeGoogleConectada(sql: SqlClient, request: VercelRequest): 
   }
 }
 
+// Los generales (cédula, RUT, certificación bancaria...) pueden venir de dos
+// lados: duplicados en cada cuenta vinculada a la misma carpeta padre (ver
+// revisarCarpeta) o, si el contratista todavía no tiene ninguna cuenta,
+// leídos directamente de su carpeta_drive (ver revisarCarpetaContratista).
+// Si el mismo archivo aparece en los dos lados se prefiere el vinculado a
+// una cuenta (más completo: tiene cedula_encontrada). cuentaId sale null
+// cuando viene del segundo lado -- ahí se abre con contratistaId, no con
+// cuentaId (ver contratistaDocumentoArchivo).
+const fetchDocumentosGenerales = async (sql: SqlClient, contratistaId: number) => {
+  const rows = (await sql`
+    SELECT DISTINCT ON ("fileId") * FROM (
+      SELECT d.cuenta_id AS "cuentaId", d.file_id AS "fileId", d.nombre, d.mime_type AS "mimeType", d.tamano, d.enlace,
+        COALESCE(d.tipo_manual, d.tipo) AS tipo, (d.tipo_manual IS NOT NULL) AS manual, (d.tipo IS NOT NULL) AS leido, d.error,
+        d.leido_en AS "leidoEn", 1 AS prioridad
+      FROM cuenta_cobro_documentos d
+      JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+      WHERE cc.contratista_id = ${contratistaId} AND d.general = TRUE
+      UNION ALL
+      SELECT NULL AS "cuentaId", d.file_id AS "fileId", d.nombre, d.mime_type AS "mimeType", d.tamano, d.enlace,
+        COALESCE(d.tipo_manual, d.tipo) AS tipo, (d.tipo_manual IS NOT NULL) AS manual, (d.tipo IS NOT NULL) AS leido, d.error,
+        d.leido_en AS "leidoEn", 2 AS prioridad
+      FROM contratista_drive_documentos d
+      WHERE d.contratista_id = ${contratistaId}
+    ) todo
+    ORDER BY "fileId", prioridad, "leidoEn" DESC NULLS LAST
+  `) as any[];
+  return rows
+    .map((row) => ({
+      cuentaId: row.cuentaId === null ? null : String(row.cuentaId),
+      fileId: row.fileId as string,
+      nombre: row.nombre as string,
+      mimeType: row.mimeType as string,
+      tamano: row.tamano === null ? null : Number(row.tamano),
+      enlace: row.enlace as string,
+      tipo: row.tipo as string | null,
+      manual: Boolean(row.manual),
+      leido: Boolean(row.leido),
+      error: row.error as string,
+      sePuedeVer: sePuedeVer(row.mimeType),
+    }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
+};
+
+// Para "Ver texto reconocido" de un documento general: puede estar en
+// cualquiera de los dos lados de fetchDocumentosGenerales.
+async function textoDocumentoGeneral(sql: SqlClient, contratistaId: number, fileId: string): Promise<string> {
+  const [row] = (await sql`
+    SELECT d.texto FROM cuenta_cobro_documentos d JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+    WHERE cc.contratista_id = ${contratistaId} AND d.file_id = ${fileId} AND d.general = TRUE
+    UNION ALL
+    SELECT texto FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND file_id = ${fileId}
+    LIMIT 1
+  `) as any[];
+  if (!row) throw new HttpError(404, 'Ese documento ya no está disponible.');
+  return row.texto as string;
+}
+
+// Para abrirlo (contratistaDocumentoArchivo): solo hace falta confirmar que
+// el archivo es, en efecto, uno de los generales de este contratista.
+async function existeDocumentoGeneral(sql: SqlClient, contratistaId: number, fileId: string): Promise<boolean> {
+  const [row] = (await sql`
+    SELECT 1 FROM cuenta_cobro_documentos d JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+    WHERE cc.contratista_id = ${contratistaId} AND d.file_id = ${fileId} AND d.general = TRUE
+    UNION ALL
+    SELECT 1 FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND file_id = ${fileId}
+    LIMIT 1
+  `) as any[];
+  return Boolean(row);
+}
+
+// Lista (o releer) la carpeta de Drive del contratista -- solo lo suelto
+// directamente ahí (cédula, RUT, certificación bancaria): nivel=2 evita
+// bajar a sus subcarpetas "Cuenta #N", que ya se leen por su propia cuenta.
+async function revisarCarpetaContratista(sql: SqlClient, contratistaId: number, folderId: string, token: string, email: string) {
+  const archivos = await listarArchivos(token, folderId, 2).catch((error) => errorDeEnlace(error, email));
+  const existentes = new Map(((await sql`SELECT file_id, modificado FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId}`) as any[])
+    .map((row) => [row.file_id as string, row.modificado as string]));
+  for (const a of archivos) {
+    const tamano = a.size ? Number(a.size) : null;
+    const modificado = a.modifiedTime ?? '';
+    if (!existentes.has(a.id)) {
+      await sql`
+        INSERT INTO contratista_drive_documentos (contratista_id, file_id, nombre, mime_type, tamano, modificado, enlace)
+        VALUES (${contratistaId}, ${a.id}, ${a.name}, ${a.mimeType}, ${tamano}, ${modificado}, ${a.webViewLink ?? ''})
+        ON CONFLICT DO NOTHING
+      `;
+    } else if (existentes.get(a.id) !== modificado) {
+      await sql`
+        UPDATE contratista_drive_documentos SET nombre = ${a.name}, mime_type = ${a.mimeType}, tamano = ${tamano}, modificado = ${modificado},
+          enlace = ${a.webViewLink ?? ''}, tipo = NULL, texto = '', error = '', leido_en = NULL
+        WHERE contratista_id = ${contratistaId} AND file_id = ${a.id}
+      `;
+    }
+  }
+  const vigentes = new Set(archivos.map((a) => a.id));
+  for (const fileId of existentes.keys()) {
+    if (!vigentes.has(fileId)) await sql`DELETE FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND file_id = ${fileId}`;
+  }
+}
+
+async function leerPendientesContratista(sql: SqlClient, contratistaId: number, token: string, inicio: number) {
+  const pendientes = (await sql`
+    SELECT file_id, nombre, mime_type FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId} AND tipo IS NULL ORDER BY nombre
+  `) as any[];
+  for (const doc of pendientes) {
+    if (Date.now() - inicio > PRESUPUESTO_LECTURA_MS) break;
+    try {
+      if (!sePuedeLeer(doc.mime_type)) throw new DriveError(415, 'Este formato no se puede leer. Súbelo como PDF o imagen.');
+      const texto = await extraerTexto(token, { id: doc.file_id, name: doc.nombre, mimeType: doc.mime_type });
+      await sql`
+        UPDATE contratista_drive_documentos SET tipo = ${texto ? clasificarDocumento(texto, doc.nombre) : SIN_IDENTIFICAR}, texto = ${texto},
+          error = ${texto ? '' : 'Google no encontró texto en el archivo.'}, leido_en = NOW()
+        WHERE contratista_id = ${contratistaId} AND file_id = ${doc.file_id}
+      `;
+    } catch (error) {
+      if (error instanceof DriveError && error.status === 401) errorDeEnlace(error, '');
+      await sql`
+        UPDATE contratista_drive_documentos SET tipo = ${SIN_IDENTIFICAR}, texto = '', error = ${mensajeDeLectura(error)}, leido_en = NOW()
+        WHERE contratista_id = ${contratistaId} AND file_id = ${doc.file_id}
+      `;
+    }
+  }
+}
+
+// Cuentas de este contratista cuya carpeta vinculada (carpeta_padre_id, ver
+// vincularSubcarpetas) es la misma que folderId: sus generales ya se leen
+// por ese lado (ver revisarCarpeta), así que leerlos también en
+// contratista_drive_documentos sería duplicar la llamada a Drive y el
+// documento (fetchDocumentosGenerales ya prioriza el de la cuenta, pero no
+// hay razón para gastar presupuesto de OCR dos veces en lo mismo).
+async function cuentasConMismaCarpeta(sql: SqlClient, contratistaId: number, folderId: string): Promise<number[]> {
+  const rows = (await sql`
+    SELECT cc.cuenta_id AS "cuentaId" FROM cuenta_cobro_drive d
+    JOIN cuentas_cobro cc ON cc.cuenta_id = d.cuenta_id
+    WHERE cc.contratista_id = ${contratistaId} AND d.carpeta_padre_id = ${folderId}
+  `) as any[];
+  return rows.map((r) => Number(r.cuentaId));
+}
+
+// Punto de entrada único para leer la carpeta_drive de un contratista: si
+// ya hay una cuenta vinculada a esa misma carpeta, se refresca por ahí (y se
+// limpia lo que haya quedado de una lectura directa anterior); si no, se lee
+// directo en contratista_drive_documentos.
+async function leerCarpetaDelContratista(sql: SqlClient, contratistaId: number, token: string, email: string, inicio: number) {
+  const [persona] = (await sql`SELECT carpeta_drive AS "carpetaDrive" FROM contratistas WHERE contratista_id = ${contratistaId}`) as any[];
+  const folderId = idDeEnlaceDrive(persona?.carpetaDrive ?? '');
+  if (!folderId) throw new HttpError(400, 'Este contratista no tiene una carpeta de Drive vinculada.');
+  const cuentasPropias = await cuentasConMismaCarpeta(sql, contratistaId, folderId);
+  if (cuentasPropias.length) {
+    await sql`DELETE FROM contratista_drive_documentos WHERE contratista_id = ${contratistaId}`;
+    for (const otraCuentaId of cuentasPropias) {
+      await revisarCarpeta(sql, otraCuentaId, token, email);
+      await leerPendientes(sql, otraCuentaId, token, inicio);
+    }
+  } else {
+    await revisarCarpetaContratista(sql, contratistaId, folderId, token, email);
+    await leerPendientesContratista(sql, contratistaId, token, inicio);
+  }
+}
+
 const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
   const [vinculo] = (await sql`
     SELECT url, nombre, es_carpeta AS "esCarpeta", TO_CHAR(revisada_en AT TIME ZONE 'America/Bogota', 'YYYY-MM-DD HH24:MI') AS "revisadaEn"
@@ -1288,8 +1586,8 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
   `) as any[];
   const rows = (await sql`
     SELECT file_id AS "fileId", nombre, mime_type AS "mimeType", tamano, enlace, tipo AS "tipoOcr", tipo_manual AS "tipoManual",
-      cedula_encontrada AS "cedulaEncontrada", error, texto, LEFT(texto, 300) AS extracto
-    FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY nombre
+      cedula_encontrada AS "cedulaEncontrada", error, texto, LEFT(texto, 300) AS extracto, general
+    FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId} ORDER BY general DESC, nombre
   `) as any[];
   const [cuenta] = (await sql`
     SELECT TO_CHAR(cc.periodo, 'YYYY-MM-DD') AS periodo, c.eps, c.honorarios_mensuales AS honorarios,
@@ -1341,6 +1639,7 @@ const fetchDocumentos = async (sql: SqlClient, cuentaId: number) => {
       alertas: [...(revision?.alertas ?? []), ...(ibc?.estado === 'corregir' ? [ibc.motivo] : [])],
       ibc,
       sePuedeVer: sePuedeVer(row.mimeType),
+      general: row.general,
     };
   });
   return { vinculo: vinculo ?? null, documentos, planilla: resumenPlanilla(documentos), ibc: resumenIbc(documentos), pendientes: documentos.filter((doc) => !doc.leido).length };
@@ -1350,7 +1649,8 @@ const TIPOS_DE_APORTES: (string | null)[] = ['Planilla de seguridad social', 'Ce
 
 const MAX_CERTIFICADO = 3 * 1024 * 1024;
 
-const nombreCertificado = (cedula: string, anio: number, mes: number) => `certificado-soi-${cedula}-${anio}-${String(mes).padStart(2, '0')}.pdf`;
+const nombreCertificado = (portal: string, cedula: string, anio: number, mes: number) => `certificado-${portal}-${cedula}-${anio}-${String(mes).padStart(2, '0')}.pdf`;
+const NOMBRE_PORTAL: Record<string, string> = { soi: 'ACH SOI', aportesenlinea: 'Aportes en Línea', asopagos: 'Asopagos' };
 
 async function datosDeLaPlanilla(sql: SqlClient, cuentaId: number): Promise<{ eps: string | null; cedula: string | null; epsCodigo: string | null }> {
   const rows = (await sql`
@@ -1435,14 +1735,19 @@ async function vincularSubcarpetas(
     const cuenta = cuentas.find((c: any) => Number(c.numero) === sub.numero);
     if (!cuenta) continue;
     const id = Number(cuenta.id);
-    const [actual] = (await sql`SELECT drive_id FROM cuenta_cobro_drive WHERE cuenta_id = ${id}`) as any[];
-    if (actual?.drive_id === sub.id) { vinculadas.push(id); continue; }
-    if (actual) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${id}`;
+    const [actual] = (await sql`SELECT drive_id, carpeta_padre_id AS "carpetaPadreId" FROM cuenta_cobro_drive WHERE cuenta_id = ${id}`) as any[];
+    // Si ya apuntaba a esta misma subcarpeta Y ya tenía guardada esta carpeta
+    // padre, no hay nada que cambiar. Pero si solo cambió la carpeta padre
+    // (p. ej. una cuenta vinculada antes de que existiera esta columna), sí
+    // hay que actualizar -- si no, carpeta_padre_id se queda en NULL para
+    // siempre, aunque se vuelva a pegar el mismo enlace una y otra vez.
+    if (actual?.drive_id === sub.id && actual?.carpetaPadreId === carpeta.id) { vinculadas.push(id); continue; }
+    if (actual && actual.drive_id !== sub.id) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${id}`;
     await sql`
-      INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por)
-      VALUES (${id}, ${`https://drive.google.com/drive/folders/${sub.id}`}, ${sub.id}, TRUE, ${sub.name}, ${quien})
+      INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por, carpeta_padre_id)
+      VALUES (${id}, ${`https://drive.google.com/drive/folders/${sub.id}`}, ${sub.id}, TRUE, ${sub.name}, ${quien}, ${carpeta.id})
       ON CONFLICT (cuenta_id) DO UPDATE SET url = EXCLUDED.url, drive_id = EXCLUDED.drive_id, es_carpeta = EXCLUDED.es_carpeta,
-        nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW()
+        nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW(), carpeta_padre_id = EXCLUDED.carpeta_padre_id
     `;
     await registrar(sql, autor, [{ cuentaId: id, accion: 'documentos', detalle: `Vinculó documentos de Drive desde la carpeta del contratista: «${sub.name}»` }]);
     vinculadas.push(id);
@@ -1456,17 +1761,27 @@ async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, em
   const archivo = await metadatos(token, id).catch((error) => errorDeEnlace(error, email));
 
   if (esCarpeta(archivo)) {
-    const distribuidas = await vincularSubcarpetas(sql, cuentaId, token, archivo, quien, autor).catch((error) => errorDeEnlace(error, email));
+    // Si lo que se pegó ya es la subcarpeta de una sola cuenta ("Cuenta #2",
+    // en vez de la carpeta del contratista que la contiene), subir a su
+    // carpeta padre para detectar ahí las demás "Cuenta #N" hermanas y los
+    // documentos generales (cédula, RUT...) -- si no, esta cuenta quedaría
+    // vinculada sola, sin nada de eso, cada vez que alguien pegara por
+    // error el enlace de su propia subcarpeta.
+    const esSubcarpetaDeCuenta = numeroDeSubcarpeta(archivo.name) !== null && archivo.parents?.[0];
+    const carpetaParaDistribuir = esSubcarpetaDeCuenta
+      ? await metadatos(token, archivo.parents![0]).catch((error) => errorDeEnlace(error, email))
+      : archivo;
+    const distribuidas = await vincularSubcarpetas(sql, cuentaId, token, carpetaParaDistribuir, quien, autor).catch((error) => errorDeEnlace(error, email));
     if (distribuidas) return distribuidas;
   }
 
   const [actual] = (await sql`SELECT drive_id FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
   if (actual && actual.drive_id !== archivo.id) await sql`DELETE FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`;
   await sql`
-    INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por)
-    VALUES (${cuentaId}, ${rawUrl.trim()}, ${archivo.id}, ${esCarpeta(archivo)}, ${archivo.name}, ${quien})
+    INSERT INTO cuenta_cobro_drive (cuenta_id, url, drive_id, es_carpeta, nombre, vinculada_por, carpeta_padre_id)
+    VALUES (${cuentaId}, ${rawUrl.trim()}, ${archivo.id}, ${esCarpeta(archivo)}, ${archivo.name}, ${quien}, NULL)
     ON CONFLICT (cuenta_id) DO UPDATE SET url = EXCLUDED.url, drive_id = EXCLUDED.drive_id, es_carpeta = EXCLUDED.es_carpeta,
-      nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW()
+      nombre = EXCLUDED.nombre, vinculada_por = EXCLUDED.vinculada_por, vinculada_en = NOW(), carpeta_padre_id = EXCLUDED.carpeta_padre_id
   `;
   if (actual?.drive_id !== archivo.id) {
     await registrar(sql, autor, [{ cuentaId, accion: 'documentos', detalle: `${actual ? 'Cambió el enlace de Drive a' : 'Vinculó documentos de Drive:'} «${archivo.name}»` }]);
@@ -1477,27 +1792,44 @@ async function vincularDrive(sql: SqlClient, cuentaId: number, token: string, em
 // Pone al día la lista con lo que hay en Drive: agrega lo nuevo, marca para
 // releer lo que cambió y quita lo que ya no está.
 async function revisarCarpeta(sql: SqlClient, cuentaId: number, token: string, email: string) {
-  const [vinculo] = (await sql`SELECT drive_id, es_carpeta FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
+  const [vinculo] = (await sql`SELECT drive_id, es_carpeta, carpeta_padre_id AS "carpetaPadreId" FROM cuenta_cobro_drive WHERE cuenta_id = ${cuentaId}`) as any[];
   if (!vinculo) throw new HttpError(400, 'Esta cuenta no tiene documentos de Drive vinculados.');
   const archivos: ArchivoDrive[] = await (vinculo.es_carpeta ? listarArchivos(token, vinculo.drive_id) : metadatos(token, vinculo.drive_id).then((a) => [a]))
     .catch((error) => errorDeEnlace(error, email));
+  // Los que vienen de la carpeta del contratista (no de la subcarpeta propia
+  // de esta cuenta) -- cédula, RUT, certificación bancaria -- se marcan como
+  // "general" para que la pantalla los distinga de los documentos propios.
+  const generales = new Set<string>();
+  if (vinculo.carpetaPadreId) {
+    // nivel=2 evita que listarArchivos baje a las subcarpetas "Cuenta #N" de
+    // la carpeta padre: solo trae lo que está directo ahí.
+    const sueltos = await listarArchivos(token, vinculo.carpetaPadreId, 2).catch((error) => errorDeEnlace(error, email));
+    const yaIncluidos = new Set(archivos.map((a) => a.id));
+    for (const suelto of sueltos) {
+      if (!yaIncluidos.has(suelto.id)) archivos.push(suelto);
+      generales.add(suelto.id);
+    }
+  }
   const existentes = new Map(((await sql`SELECT file_id, modificado FROM cuenta_cobro_documentos WHERE cuenta_id = ${cuentaId}`) as any[])
     .map((row) => [row.file_id as string, row.modificado as string]));
   for (const a of archivos) {
     const tamano = a.size ? Number(a.size) : null;
     const modificado = a.modifiedTime ?? '';
+    const general = generales.has(a.id);
     if (!existentes.has(a.id)) {
       await sql`
-        INSERT INTO cuenta_cobro_documentos (cuenta_id, file_id, nombre, mime_type, tamano, modificado, enlace)
-        VALUES (${cuentaId}, ${a.id}, ${a.name}, ${a.mimeType}, ${tamano}, ${modificado}, ${a.webViewLink ?? ''})
+        INSERT INTO cuenta_cobro_documentos (cuenta_id, file_id, nombre, mime_type, tamano, modificado, enlace, general)
+        VALUES (${cuentaId}, ${a.id}, ${a.name}, ${a.mimeType}, ${tamano}, ${modificado}, ${a.webViewLink ?? ''}, ${general})
         ON CONFLICT DO NOTHING
       `;
     } else if (existentes.get(a.id) !== modificado) {
       await sql`
         UPDATE cuenta_cobro_documentos SET nombre = ${a.name}, mime_type = ${a.mimeType}, tamano = ${tamano}, modificado = ${modificado},
-          enlace = ${a.webViewLink ?? ''}, tipo = NULL, texto = '', cedula_encontrada = NULL, error = '', leido_en = NULL
+          enlace = ${a.webViewLink ?? ''}, general = ${general}, tipo = NULL, texto = '', cedula_encontrada = NULL, error = '', leido_en = NULL
         WHERE cuenta_id = ${cuentaId} AND file_id = ${a.id}
       `;
+    } else {
+      await sql`UPDATE cuenta_cobro_documentos SET general = ${general} WHERE cuenta_id = ${cuentaId} AND file_id = ${a.id}`;
     }
   }
   const vigentes = new Set(archivos.map((a) => a.id));
@@ -1613,6 +1945,18 @@ async function documentosDeCuenta(
           throw new HttpError(400, 'Esa carpeta tiene subcarpetas por cuenta («Cuenta #…»), pero ninguna coincide con el número de esta cuenta.');
         }
         otrasVinculadas = distribuidas.filter((otroId) => otroId !== cuentaId);
+        // Cada cuenta hermana quedó apuntando a su propia subcarpeta, pero
+        // nadie ha listado ni leído todavía lo que hay adentro. El evento
+        // EVENTO_DRIVE_VINCULADO dispara la lectura desde su propia pantalla,
+        // pero solo si esa pantalla está abierta en ese momento -- si nadie
+        // la tiene abierta (p. ej. se vinculó desde una vista de solo
+        // lectura), se quedaría en "Por leer" para siempre. Por eso también
+        // se lee aquí, con el mismo presupuesto de tiempo (inicio) que la
+        // cuenta editada: cada una toma lo que quede del presupuesto total.
+        for (const otroId of otrasVinculadas) {
+          await revisarCarpeta(sql, otroId, token, email);
+          await leerPendientes(sql, otroId, token, inicio);
+        }
       }
     }
     // Al seguir leyendo (continuar) no hace falta volver a listar la carpeta.
@@ -1631,7 +1975,8 @@ async function documentosDeCuenta(
 // Datos de la cuenta que se registran campo por campo. Las observaciones van
 // aparte: cada una queda en la lista con su autor y fecha.
 const CAMPOS_HISTORIAL = [
-  'periodo', 'estado', 'fechaRecepcion', 'fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida', 'fechaAprobacion', 'fechaEnvioPago',
+  'periodo', 'estado', 'fechaRecepcion', 'fechaDevolucion', 'motivoDevolucion', 'fechaRecepcionCorregida',
+  'fechaAprobacionEjecucion', 'fechaAprobacionJuridica', 'fechaEnvioPago',
 ] as const;
 
 interface Cambio { campo: string; antes: string | null; despues: string | null }

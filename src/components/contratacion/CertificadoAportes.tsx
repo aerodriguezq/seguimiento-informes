@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileDown, Loader2 } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, CheckCircle2, Download, ExternalLink, FileDown, Loader2, Paperclip } from 'lucide-react';
 import { contratacionRequest } from './contratacionShared';
 import { datosEpsParaPortal, opcionEpsSoi, opcionSoiDeCodigo } from '../../../server/contratacion-eps';
 
@@ -276,6 +276,8 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   const [error, setError] = useState<{ mensaje: string } | null>(null);
   const [subido, setSubido] = useState<{ nombreArchivo: string; enlace: string | null } | null>(null);
   const [esperando, setEsperando] = useState(false);
+  const [subiendoManual, setSubiendoManual] = useState(false);
+  const archivoRef = useRef<HTMLInputElement>(null);
   const ayudantes = useAyudantes();
 
   useEffect(() => {
@@ -334,7 +336,9 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
   // dice el OCR, también si el tipo se marcó a mano). Si no se reconoce, la
   // persona lo elige una vez y queda guardado para esta cuenta.
   const detectado = (OPERADORES as string[]).includes(planilla?.operador ?? '') ? (planilla!.operador as Operador) : null;
-  const operador = detectado ?? (planilla ? elegido : null);
+  // El operador elegido a mano sirve aunque todavía no haya planilla leída
+  // (o nunca la haya): la persona puede saber de memoria por dónde paga.
+  const operador = detectado ?? (planilla !== undefined ? elegido : null);
   const elegir = (op: Operador | null) => {
     setElegido(op);
     guardarOperadorElegido(cuentaId, op);
@@ -353,6 +357,33 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
     }
   };
 
+  // Para Aportes en Línea y Asopagos (captcha: no hay forma de automatizar la
+  // descarga) y como respaldo de ACH SOI: la persona descarga el PDF en el
+  // portal y lo adjunta aquí a mano, en vez de subirlo ella misma a Drive.
+  const subirManual = async (op: Operador, archivo: File) => {
+    setError(null);
+    setSubido(null);
+    if (archivo.type && archivo.type !== 'application/pdf') {
+      setError({ mensaje: 'Ese archivo no es un PDF.' });
+      return;
+    }
+    setSubiendoManual(true);
+    try {
+      const buffer = await archivo.arrayBuffer();
+      const resultado = await contratacionRequest<{ nombreArchivo: string; enlace: string | null }>('POST', {}, {
+        kind: 'contratacionCertificado',
+        data: { contratistaId, cuentaId, portal: op, mes: mesUsado, anio: anioUsado, archivoBase64: aBase64(buffer) },
+      });
+      setSubido({ nombreArchivo: resultado.nombreArchivo, enlace: resultado.enlace });
+      // Para que "Documentos en Drive" lo recoja y lo lea con OCR de una vez.
+      window.dispatchEvent(new CustomEvent<CertificadoSubido>(EVENTO_CERTIFICADO, { detail: { cuentaId, ok: true, nombreArchivo: resultado.nombreArchivo, enlace: resultado.enlace } }));
+    } catch (e) {
+      setError({ mensaje: e instanceof Error ? e.message : 'No fue posible subirlo a Drive.' });
+    } finally {
+      setSubiendoManual(false);
+    }
+  };
+
   const BOTON_PRINCIPAL = 'inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-2.5 py-1.5 text-[11px]! font-bold! text-white hover:bg-blue-700';
   const BOTON = 'inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px]! font-semibold! text-slate-600 hover:bg-slate-50 disabled:opacity-50';
   const faltaParaAportes = [!epsUsada && 'la EPS', !fechaExpedicionCedula && 'la fecha de expedición de la cédula'].filter(Boolean);
@@ -362,7 +393,8 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
       <h5 className="flex items-center gap-1.5 text-[13px] font-semibold text-[#1a7fe0]"><FileDown className="h-4 w-4" /> Certificado de aportes</h5>
       <p className="mt-1 text-[11px] text-slate-500">
         Se abre el portal de la planilla con los datos ya puestos (con el ayudante instalado).
-        {operador === 'soi' && ' En ACH SOI, al descargar el PDF se sube solo a la carpeta de Drive de esta cuenta.'}
+        {operador === 'soi' && ' En ACH SOI, al descargar el PDF se sube solo a la carpeta de Drive de esta cuenta (o adjúntalo a mano si no).'}
+        {operador && operador !== 'soi' && ' Descarga el PDF allá y adjúntalo con el botón de abajo: se sube a la carpeta de Drive de esta cuenta.'}
       </p>
       <dl className="mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-slate-600">
         <div><dt className="inline text-slate-400">Cédula: </dt><dd className="inline font-semibold">{cedulaUsada || 'sin registrar'}</dd>{cedulaDeLaPlanilla && <span className="text-slate-400"> (según la planilla; no está en la ficha)</span>}</div>
@@ -391,13 +423,13 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
       )}
       {planilla === undefined && <p className="mt-2 text-[11px] text-slate-500">Revisando la planilla…</p>}
       {planilla === null && (
-        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-amber-800">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Sube y lee la planilla de seguridad social en Documentos: según su operador (ACH SOI, Aportes en Línea o Asopagos) aparece aquí el botón de ese portal.
+        <p className="mt-2 flex items-start gap-1.5 text-[11px] text-slate-500">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> Sin planilla leída todavía: súbela y léela en Documentos para reconocer el operador solo, o elige a mano cuál es.
         </p>
       )}
-      {planilla && !detectado && !operador && (
+      {planilla !== undefined && !detectado && !operador && (
         <div className="mt-2 text-[11px] text-amber-800">
-          <p className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> No se reconoció en qué portal se pagó la planilla. Elige cuál es (queda guardado para esta cuenta):</p>
+          <p className="flex items-start gap-1.5"><AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" /> {planilla ? 'No se reconoció en qué portal se pagó la planilla.' : 'No hay planilla para reconocer el operador solo.'} Elige cuál es (queda guardado para esta cuenta):</p>
           <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label="Operador de la planilla">
             {OPERADORES.map((op) => (
               <button key={op} type="button" onClick={() => elegir(op)} className={BOTON}>{NOMBRE_OPERADOR[op]}</button>
@@ -415,6 +447,12 @@ export const CertificadoAportes: React.FC<CertificadoAportesProps> = ({ contrati
           <button type="button" onClick={() => abrir(operador)} disabled={!cedulaUsada} className={`${BOTON_PRINCIPAL} disabled:cursor-not-allowed disabled:opacity-50`}
             title={operador === 'soi' ? 'Abre ACH SOI con la cédula, la EPS y el período puestos. Al descargar el PDF, se sube solo a Drive.' : operador === 'aportesenlinea' ? 'Abre Aportes en Línea con los datos puestos; falta resolver el reCAPTCHA.' : 'Abre Asopagos con los datos puestos; falta resolver el captcha de imagen.'}>
             <ExternalLink className="h-3.5 w-3.5" /> Abrir {NOMBRE_OPERADOR[operador]}
+          </button>
+          <input ref={archivoRef} type="file" accept="application/pdf" className="hidden"
+            onChange={(e) => { const archivo = e.target.files?.[0]; e.target.value = ''; if (archivo) void subirManual(operador, archivo); }} />
+          <button type="button" onClick={() => archivoRef.current?.click()} disabled={subiendoManual} className={`${BOTON} disabled:cursor-not-allowed`}
+            title="Si ya descargaste el PDF del certificado (a mano o porque el portal lo exige), adjúntalo aquí: se sube a la carpeta de Drive de esta cuenta.">
+            {subiendoManual ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Paperclip className="h-3.5 w-3.5" />} Adjuntar PDF descargado
           </button>
           {!detectado && (
             <button type="button" onClick={() => elegir(null)} className="text-[11px]! font-semibold! text-blue-700 hover:underline">Cambiar operador</button>

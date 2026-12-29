@@ -28,6 +28,7 @@ export interface DocumentoCuenta {
   alertas: string[]; // lo que hay que revisar de la planilla frente a la cuenta (período, EPS, sin pagar, IBC)
   ibc?: RevisionIbc | null; // IBC pagado frente al contrato (solo en la planilla y el certificado de aportes)
   sePuedeVer: boolean;
+  general: boolean; // vive en la carpeta del contratista, no en la subcarpeta de esta cuenta: aplica a todas sus cuentas
 }
 
 interface EstadoDocumentos {
@@ -59,6 +60,17 @@ const TipoChip: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
   );
 };
 
+// Vive en la carpeta del contratista (no en la subcarpeta de esta cuenta):
+// aplica a todas sus cuentas de cobro, no solo a esta.
+const GeneralAviso: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
+  if (!doc.general) return null;
+  return (
+    <span className="inline-flex items-center gap-0.5 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-semibold text-indigo-800" title="Vive en la carpeta del contratista: aplica a todas sus cuentas de cobro, no solo a esta">
+      General
+    </span>
+  );
+};
+
 // La cédula solo se espera en los documentos que hablan de la persona.
 const CedulaAviso: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
   if (doc.cedulaEncontrada === null || !doc.leido) return null;
@@ -67,15 +79,33 @@ const CedulaAviso: React.FC<{ doc: DocumentoCuenta }> = ({ doc }) => {
     : <span className="inline-flex items-center gap-0.5 text-[11px] text-slate-500" title="El número de cédula de la persona no aparece en el texto reconocido">Sin la cédula</span>;
 };
 
+const FilaDocumento: React.FC<{ doc: DocumentoCuenta; onAbrir: () => void }> = ({ doc, onAbrir }) => (
+  <li className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
+    <button type="button" onClick={onAbrir} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs! text-slate-700 hover:text-blue-700" title="Ver documento">
+      {esImagen(doc.mimeType) ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
+      <span className="truncate">{doc.nombre}</span>
+    </button>
+    <CedulaAviso doc={doc} />
+    <TipoChip doc={doc} />
+    {doc.error && <span className="basis-full text-[11px] text-amber-700">{doc.error}</span>}
+    {doc.alertas?.map((alerta) => (
+      <span key={alerta} className="flex basis-full items-start gap-1 text-[11px] font-medium text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {alerta}</span>
+    ))}
+  </li>
+);
+
+export interface VinculoDrive { url: string; nombre: string }
+
 interface DocumentosCuentaProps {
   cuentaId: string;
   mes: string;
   canEdit: boolean;
+  onVinculoChange?: (vinculo: VinculoDrive | null) => void; // para mostrar un acceso directo arriba en la tarjeta de la cuenta
 }
 
 // Documentos de Google Drive de una cuenta de cobro: se vincula una carpeta
 // (o un archivo), Google los lee con OCR y la app identifica cada uno.
-export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, mes, canEdit }) => {
+export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, mes, canEdit, onVinculoChange }) => {
   const [estado, setEstado] = useState<EstadoDocumentos | null>(null);
   const [error, setError] = useState('');
   const [ocupado, setOcupado] = useState<'' | 'vinculando' | 'leyendo' | 'desvinculando'>('');
@@ -102,6 +132,11 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   useEffect(() => {
     if (estado) window.dispatchEvent(new CustomEvent(EVENTO_DOCUMENTOS, { detail: { cuentaId, planilla: estado.planilla ?? null } }));
   }, [estado, cuentaId]);
+
+  // Para el acceso directo a la carpeta arriba en la tarjeta de la cuenta.
+  useEffect(() => {
+    if (estado) onVinculoChange?.(estado.vinculo ? { url: estado.vinculo.url, nombre: estado.vinculo.nombre } : null);
+  }, [estado, onVinculoChange]);
 
 
   // Cada llamada lee hasta donde le alcanza el tiempo; se sigue mientras
@@ -147,11 +182,13 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   }, [cuentaId]);
 
   // Cuando OTRA cuenta del mismo contratista vincula la carpeta y detecta
-  // subcarpetas "Cuenta #N", esta instancia recarga la suya si le tocó.
+  // subcarpetas "Cuenta #N", esta instancia ya quedó apuntando a la suya (el
+  // servidor ya listó su contenido) pero todavía sin leer con OCR -- "continuar"
+  // retoma esa lectura sin volver a listar la carpeta.
   useEffect(() => {
     const alVincular = (e: Event) => {
       const detalle = (e as CustomEvent<{ cuentaIds: number[] }>).detail;
-      if (detalle.cuentaIds.includes(Number(cuentaId))) void cargar();
+      if (detalle.cuentaIds.includes(Number(cuentaId))) void leerRef.current({ continuar: true }, 'leyendo');
     };
     window.addEventListener(EVENTO_DRIVE_VINCULADO, alVincular);
     return () => window.removeEventListener(EVENTO_DRIVE_VINCULADO, alVincular);
@@ -183,6 +220,8 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
   const vinculo = estado?.vinculo ?? null;
   const documentos = estado?.documentos ?? [];
   const leidos = documentos.filter((doc) => doc.leido).length;
+  const generales = documentos.filter((doc) => doc.general);
+  const propios = documentos.filter((doc) => !doc.general);
   const mostrarFormulario = canEdit && (!vinculo || editandoUrl);
 
   const formulario = mostrarFormulario && (
@@ -265,23 +304,24 @@ export const DocumentosCuenta: React.FC<DocumentosCuentaProps> = ({ cuentaId, me
           </ul>
 
           {documentos.length === 0 && estado !== null && !ocupado && <p className="mt-2 text-xs text-slate-500">La carpeta no tiene archivos.</p>}
-          {documentos.length > 0 && (
-            <ul className="mt-2 divide-y divide-slate-100 rounded-md border border-slate-200 bg-white" aria-label="Archivos de la cuenta">
-              {documentos.map((doc) => (
-                <li key={doc.fileId} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2.5 py-1.5">
-                  <button type="button" onClick={() => setVisor(doc.fileId)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs! text-slate-700 hover:text-blue-700" title="Ver documento">
-                    {esImagen(doc.mimeType) ? <ImageIcon className="h-3.5 w-3.5 shrink-0 text-slate-400" /> : <FileText className="h-3.5 w-3.5 shrink-0 text-slate-400" />}
-                    <span className="truncate">{doc.nombre}</span>
-                  </button>
-                  <CedulaAviso doc={doc} />
-                  <TipoChip doc={doc} />
-                  {doc.error && <span className="basis-full text-[11px] text-amber-700">{doc.error}</span>}
-                  {doc.alertas?.map((alerta) => (
-                    <span key={alerta} className="flex basis-full items-start gap-1 text-[11px] font-medium text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" /> {alerta}</span>
-                  ))}
-                </li>
-              ))}
-            </ul>
+          {generales.length > 0 && (
+            <div className="mt-2.5">
+              <h6 className="flex items-center gap-1 text-[11px] font-semibold text-indigo-800">
+                <FolderOpen className="h-3 w-3" /> Documentos generales del contratista
+              </h6>
+              <p className="text-[11px] text-slate-500">Viven en la carpeta del contratista: aplican a todas sus cuentas de cobro, no solo a esta.</p>
+              <ul className="mt-1 divide-y divide-slate-100 rounded-md border border-indigo-100 bg-indigo-50/40" aria-label="Documentos generales del contratista">
+                {generales.map((doc) => <FilaDocumento key={doc.fileId} doc={doc} onAbrir={() => setVisor(doc.fileId)} />)}
+              </ul>
+            </div>
+          )}
+          {propios.length > 0 && (
+            <div className="mt-2.5">
+              {generales.length > 0 && <h6 className="text-[11px] font-semibold text-slate-600">Documentos de esta cuenta</h6>}
+              <ul className="mt-1 divide-y divide-slate-100 rounded-md border border-slate-200 bg-white" aria-label="Archivos de la cuenta">
+                {propios.map((doc) => <FilaDocumento key={doc.fileId} doc={doc} onAbrir={() => setVisor(doc.fileId)} />)}
+              </ul>
+            </div>
           )}
           <IbcPlanilla ibc={estado?.ibc ?? null} />
         </>
@@ -380,6 +420,7 @@ const VisorDocumentos: React.FC<VisorProps> = ({ cuentaId, mes, documentos, file
       <div className="flex h-full max-h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
         <header className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-4 py-2.5">
           <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-slate-800" title={doc.nombre}>{doc.nombre}</h3>
+          <GeneralAviso doc={doc} />
           {canEdit ? (
             <div className="w-56 text-xs">
               <ListaDesplegable
@@ -405,6 +446,7 @@ const VisorDocumentos: React.FC<VisorProps> = ({ cuentaId, mes, documentos, file
                 className={`block w-full border-b border-slate-100 px-3 py-2 text-left ${d.fileId === fileId ? 'bg-blue-50' : 'hover:bg-white'}`}>
                 <span className="block truncate text-xs! text-slate-700">{d.nombre}</span>
                 <span className={`text-[11px] ${d.tipo === SIN_IDENTIFICAR ? 'text-amber-700' : 'text-blue-700'}`}>{d.tipo ?? 'Por leer'}</span>
+                {d.general && <span className="ml-1 text-[11px] font-semibold text-indigo-700">· General</span>}
               </button>
             ))}
           </nav>
