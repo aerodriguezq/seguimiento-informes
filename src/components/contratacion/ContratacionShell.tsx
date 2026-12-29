@@ -60,7 +60,7 @@ export const UserMenu: React.FC<{ onGoHome: () => void }> = ({ onGoHome }) => {
   );
 };
 
-export interface Pendiente { key: string; label: string; count: number }
+export interface Pendiente { key: string; label: string; count: number; enRojo: number } // enRojo: con 3 días hábiles o más
 
 export const PendientesBell: React.FC<{ pendientes: Pendiente[]; onSelect: (key: string) => void }> = ({ pendientes, onSelect }) => (
   <Dropdown
@@ -78,7 +78,7 @@ export const PendientesBell: React.FC<{ pendientes: Pendiente[]; onSelect: (key:
         {pendientes.length === 0 && <p className="px-4 py-4 text-xs text-slate-500">No hay pendientes.</p>}
         {pendientes.map((p) => (
           <button key={p.key} type="button" onClick={() => { onSelect(p.key); close(); }} className={MENU_ITEM}>
-            <span className="flex-1">{p.label}</span>
+            <span className="flex-1">{p.label}{p.enRojo > 0 && <span className="block text-[11px] font-semibold text-rose-700">{p.enRojo} en rojo (3 días hábiles o más)</span>}</span>
             <span className="rounded-full bg-blue-50 px-2 text-[11px] font-bold text-blue-700">{p.count}</span>
           </button>
         ))}

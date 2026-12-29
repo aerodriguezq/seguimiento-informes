@@ -339,7 +339,7 @@ export const ContratistaDrawer: React.FC<ContratistaDrawerProps> = ({
           {!verCuentas && contratista && tab === 'checklist' && (
             <>
               <ChecklistContratista contratista={contratista} canEdit={canEdit && !isSaving} onChanged={onChanged} />
-              <ObservacionesContratista contratistaId={contratista.id} canEdit={canEdit && !isSaving} canDelete={canDelete} />
+              <ObservacionesContratista contratistaId={contratista.id} canEdit={canEdit && !isSaving} canDelete={canDelete} onChanged={onChanged} />
             </>
           )}
 

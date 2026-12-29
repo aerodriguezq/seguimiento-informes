@@ -2,11 +2,14 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Building2, CheckCircle2, ChevronDown, ChevronRight, Download, FileText, Plus, ShieldCheck, Users, X } from 'lucide-react';
 import {
   AFPS_ARL, AfiliacionArl, EMPRESA_ARL_VACIA, EmpresaArl, NIT_CON_SUBEMPRESA, SEXOS_ARL, TIPOS_DOCUMENTO_ARL, TIPOS_DOCUMENTO_CONTRATANTE,
-  claveCargo, faltantesEmpresa, textoNovedadArl,
+  claveCargo, esObservacionArl, faltantesEmpresa, textoNovedadArl,
 } from '../../../server/contratacion-arl';
 import { CAMPOS_ARL, CampoArl, CatalogosArl, FilaArl, buscarMunicipio, cargarPlantilla, filaArl, generarPlantillaArl } from './plantillaArl';
-import { Contratista, contratacionRequest, fmtDate, fmtMoney, fullName, normalizeText, todayIso } from './contratacionShared';
+import { Contratista, ObservacionPendiente, contratacionRequest, fmtDate, fmtMomento, fmtMoney, fullName, normalizeText, todayIso } from './contratacionShared';
 import { INPUT } from './contratacionFields';
+import type { ObservacionContrato } from './ObservacionesContratista';
+import { SemaforoTramite } from './SemaforoTramite';
+import { observacionesArl, pesoAtraso, tramiteArl, tramiteObservacion } from './semaforo';
 import { RegistroRues, ResultadoRues, actividadesPorCiiu, buscarEnRues, nitSinDv } from './rues';
 
 interface ArlPanelProps {
@@ -41,7 +44,9 @@ const errorDe = (err: unknown, otro: string) => (err instanceof Error ? err.mess
 // empresas a nombre de las cuales se afilia y, al final, la descarga de la
 // plantilla con las personas completas. A quien le falte algo se le deja la
 // novedad en su ficha (observación). Cada persona descargada queda
-// "Descargada" hasta que se confirme que Positiva la aceptó.
+// "Descargada" hasta que se confirme que Positiva la aceptó. Si Positiva la
+// devuelve, su motivo queda como observación por subsanar, arriba de todo;
+// solo se cierra al registrar la subsanación, no al confirmar.
 export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, projectName, puedeVer, puedeLlenar, puedeDescargar, esAdmin, onChanged }) => {
   const [plantilla, setPlantilla] = useState<Plantilla | null>(null);
   const [datos, setDatos] = useState<DatosSeccion | null>(null);
@@ -52,6 +57,7 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
   const [empresaId, setEmpresaId] = useState('');
   const [ficha, setFicha] = useState<string | null>(null);
   const [verEmpresas, setVerEmpresas] = useState(false);
+  const [devolviendo, setDevolviendo] = useState<string | null>(null);
 
   const recargar = async () => setDatos(await contratacionRequest<DatosSeccion>('GET', { kind: 'contratacionArl', projectId }));
 
@@ -78,6 +84,12 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
   const propios = (f: FilaArl) => f.faltantes.filter((x) => x.campo !== 'actividadEconomica' || Boolean(f.persona.actividadEconomica) || !faltaEmpresa.length);
   const listas = filas.filter((f) => propios(f).length === 0);
   const incompletas = filas.filter((f) => propios(f).length > 0);
+  const hoy = todayIso();
+  const porSubsanar = contratistas
+    .flatMap((c) => observacionesArl(c).map((o) => ({ c, o, tramite: tramiteObservacion(o, hoy) })))
+    .sort((a, b) => pesoAtraso(b.tramite) - pesoAtraso(a.tramite));
+  const conSemaforo = filas.map((f) => ({ f, tramite: tramiteArl(contratistas.find((c) => c.id === f.persona.id)!, hoy) }))
+    .sort((a, b) => pesoAtraso(b.tramite) - pesoAtraso(a.tramite));
   const porId = new Map<string, Contratista>(contratistas.map((c) => [c.id, c]));
   const descargadaDe = new Map<string, DatosSeccion['porConfirmar'][number]>((datos?.porConfirmar ?? []).map((a) => [a.contratistaId, a]));
 
@@ -111,13 +123,32 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
     await recargar();
   };
 
-  const cambiarAfiliacion = async (id: string, estado: 'Confirmada' | 'Anulada') => {
+  const devolver = async (id: string, motivo: string) => {
+    setNotice('');
+    await contratacionRequest('PATCH', {}, { kind: 'arlAfiliacion', data: { afiliacionId: Number(id), estado: 'Devuelta', motivo } });
+    await onChanged();
+    setError('');
+    setNotice('Devolución registrada: quedó en "Por subsanar" y en la ficha de la persona.');
+  };
+
+  const subsanar = async (observacionId: string, subsanacion: string) => {
+    setNotice('');
+    await contratacionRequest('PATCH', {}, { kind: 'contratacionNovedadArl', data: { observacionId: Number(observacionId), subsanacion } });
+    await onChanged();
+    setError('');
+    setNotice('Subsanación registrada.');
+  };
+
+  const cambiarAfiliacion = async (id: string, contratistaId: string, estado: 'Confirmada' | 'Anulada') => {
     setError('');
     setNotice('');
     try {
       await contratacionRequest('PATCH', {}, { kind: 'arlAfiliacion', data: { afiliacionId: Number(id), estado } });
       await Promise.all([recargar(), onChanged()]);
-      setNotice(estado === 'Confirmada' ? 'Afiliación confirmada: la ARL quedó marcada en el checklist.' : 'Afiliación anulada.');
+      const persona = porId.get(contratistaId);
+      const quedan = persona ? observacionesArl(persona).length : 0;
+      const aviso = quedan ? ` Sigue con ${quedan} ${quedan === 1 ? 'observación' : 'observaciones'} por subsanar.` : '';
+      setNotice((estado === 'Confirmada' ? 'Afiliación confirmada: la ARL quedó marcada en el checklist.' : 'Afiliación anulada.') + aviso);
     } catch (err) {
       setError(errorDe(err, 'No fue posible actualizar la afiliación.'));
     }
@@ -140,6 +171,7 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
       const partes = [r.creadas && `${r.creadas} nueva(s)`, r.actualizadas && `${r.actualizadas} actualizada(s)`, r.subsanadas && `${r.subsanadas} subsanada(s)`].filter(Boolean);
       const novedades = partes.length ? ` Novedades en las fichas: ${partes.join(', ')}.` : '';
       if (listas.length === 0) {
+        await onChanged();
         setNotice(`Nadie tiene todos los datos todavía, así que no se descargó la plantilla.${novedades}`);
         return;
       }
@@ -160,7 +192,7 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      await recargar();
+      await Promise.all([recargar(), onChanged()]);
       setNotice(`Plantilla descargada a nombre de ${empresa.nombre} con ${listas.length} persona(s).${incompletas.length ? ` ${incompletas.length} quedaron por fuera porque les falta información.` : ''}${novedades} Cuando Positiva acepte el cargue, confirma cada afiliación abajo.`);
     } catch (err) {
       setError(errorDe(err, 'No fue posible generar la plantilla.'));
@@ -168,6 +200,8 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
       setBusy(false);
     }
   };
+
+  const porIdPendiente = (id: string) => filas.some((f) => f.persona.id === id);
 
   const cargosDelGrupo = (grupo: FilaArl[]) => {
     const porCargo = new Map<string, { cargo: string; personas: number }>();
@@ -192,6 +226,22 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
         <Resumen icon={AlertTriangle} label="Con datos por completar" value={incompletas.length} hint={grupos.length ? `${grupos.length} campo(s) con pendientes` : 'Nada pendiente'} tone="text-amber-700" />
         <Resumen icon={FileText} label="Descargadas sin confirmar" value={datos.porConfirmar.length} hint="Esperan la respuesta de Positiva" tone="text-blue-700" />
       </div>
+
+      {porSubsanar.length > 0 && (
+        <section className={`${CARD} border-l-[3px] border-l-rose-500`} aria-label="ARL por subsanar">
+          <div className="flex flex-wrap items-center gap-2 border-b border-blue-50 p-3.5">
+            <AlertTriangle className="h-4 w-4 text-rose-600" />
+            <h3 className="text-sm font-bold text-[#0b1a3a]">Por subsanar</h3>
+            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-bold text-rose-700">{porSubsanar.length}</span>
+            <span className="text-xs text-slate-500">Observaciones de la ARL sin corregir. Se cierran al registrar la subsanación.</span>
+          </div>
+          <div className="max-h-96 overflow-y-auto">
+            {porSubsanar.map(({ c, o, tramite }) => (
+              <PorSubsanar key={o.id} contratista={c} observacion={o} semaforo={<SemaforoTramite tramite={tramite} />} editable={puedeLlenar} onFicha={porIdPendiente(c.id) ? () => setFicha(c.id) : null} onSave={(texto) => subsanar(o.id, texto)} />
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className={`${CARD} p-3.5`}>
         <div className="flex flex-wrap items-center gap-2">
@@ -261,13 +311,16 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
           <span className="text-xs text-slate-500">Toca una persona para ver y llenar todos sus datos de ARL y su historial de afiliaciones.</span>
         </div>
         <div className="max-h-96 overflow-y-auto">
-          {filas.map((f) => {
+          {conSemaforo.map(({ f, tramite }) => {
             const c = porId.get(f.persona.id)!;
+            const devuelta = observacionesArl(c).length > 0;
             const descargada = descargadaDe.get(c.id);
             const faltan = propios(f);
             return (
               <button key={c.id} type="button" onClick={() => setFicha(c.id)} className="flex w-full items-center gap-2 border-b border-blue-50 px-3.5 py-2 text-left last:border-b-0 hover:bg-blue-50/40">
                 <span className="min-w-48 flex-1 text-[12px] font-semibold text-[#1b2f57]">{fullName(c)}</span>
+                <SemaforoTramite tramite={tramite} />
+                {devuelta && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">Por subsanar</span>}
                 <span className="w-28 text-[11px] text-slate-500">Inicio {fmtDate(c.fechaInicio)}</span>
                 <span className="w-32 truncate text-[11px] text-slate-500">{c.eps || 'Sin EPS'}</span>
                 {descargada
@@ -293,13 +346,18 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
             const c = porId.get(a.contratistaId);
             return (
               <div key={a.id} className="flex flex-wrap items-center gap-2 border-b border-blue-50 px-3.5 py-2 last:border-b-0">
-                <span className="min-w-48 flex-1 text-[12px] font-semibold text-[#1b2f57]">{c ? fullName(c) : 'Persona'}</span>
+                <span className="min-w-48 flex-1 text-[12px] font-semibold text-[#1b2f57]">{c ? fullName(c) : 'Persona'}{c && observacionesArl(c).length > 0 && <span className="ml-2 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-semibold text-rose-700">Por subsanar</span>}</span>
                 <span className="text-[11px] text-slate-500">{a.empresaNombre} · {fmtFechaHora(a.descargadaEn)}</span>
                 {puedeDescargar && (
                   <>
-                    <button type="button" onClick={() => void cambiarAfiliacion(a.id, 'Confirmada')} className={BOTON}>Confirmar</button>
-                    <button type="button" onClick={() => void cambiarAfiliacion(a.id, 'Anulada')} className={BOTON_SUAVE}>Anular</button>
+                    <button type="button" onClick={() => void cambiarAfiliacion(a.id, a.contratistaId, 'Confirmada')} className={BOTON}>Confirmar</button>
+                    <button type="button" aria-expanded={devolviendo === a.id} onClick={() => setDevolviendo(devolviendo === a.id ? null : a.id)} className={BOTON_SUAVE}>Devuelta con observaciones</button>
+                    <button type="button" onClick={() => void cambiarAfiliacion(a.id, a.contratistaId, 'Anulada')} className={BOTON_SUAVE}>Anular</button>
                   </>
+                )}
+                {puedeDescargar && devolviendo === a.id && (
+                  <TextoForm etiqueta="Observaciones de Positiva" ayuda="Escribe por qué Positiva devolvió la afiliación…" boton="Registrar devolución" maximo={1900}
+                    onSave={async (texto) => { await devolver(a.id, texto); setDevolviendo(null); }} onCancel={() => setDevolviendo(null)} />
                 )}
               </div>
             );
@@ -337,6 +395,58 @@ export const ArlPanel: React.FC<ArlPanelProps> = ({ contratistas, projectId, pro
           onClose={() => setFicha(null)}
         />
       )}
+    </div>
+  );
+};
+
+// Un texto corto con guardar y cancelar, dentro de una fila de la sección.
+const TextoForm: React.FC<{ etiqueta: string; ayuda: string; boton: string; maximo: number; onSave: (texto: string) => Promise<void>; onCancel: () => void }> = ({ etiqueta, ayuda, boton, maximo, onSave, onCancel }) => {
+  const [texto, setTexto] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const guardar = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!texto.trim()) { setError('Escribe el texto antes de guardar.'); return; }
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(texto.trim());
+    } catch (err) {
+      setError(errorDe(err, 'No fue posible guardar.'));
+      setSaving(false);
+    }
+  };
+  return (
+    <form onSubmit={guardar} className="w-full space-y-1.5">
+      <textarea rows={2} autoFocus value={texto} maxLength={maximo} onChange={(e) => setTexto(e.target.value)} disabled={saving} aria-label={etiqueta} placeholder={ayuda} className={INPUT} />
+      {error && <p className="text-[11px] text-rose-700" role="alert">{error}</p>}
+      <div className="flex gap-2">
+        <button type="submit" disabled={saving} className={BOTON}>{saving ? 'Guardando…' : boton}</button>
+        <button type="button" onClick={onCancel} disabled={saving} className={BOTON_SUAVE}>Cancelar</button>
+      </div>
+    </form>
+  );
+};
+
+const PorSubsanar: React.FC<{
+  contratista: Contratista; observacion: ObservacionPendiente; semaforo: React.ReactNode; editable: boolean;
+  onFicha: (() => void) | null; onSave: (texto: string) => Promise<void>;
+}> = ({ contratista, observacion: o, semaforo, editable, onFicha, onSave }) => {
+  const [abierto, setAbierto] = useState(false);
+  const notas = o.documentos.filter((doc) => doc.nota).map((doc) => `${doc.label}: ${doc.nota}`);
+  return (
+    <div className="flex flex-wrap items-start gap-2 border-b border-blue-50 px-3.5 py-2.5 last:border-b-0">
+      <div className="min-w-60 flex-1">
+        <p className="flex flex-wrap items-center gap-2 text-[12px] font-semibold text-[#1b2f57]">
+          {onFicha ? <button type="button" onClick={onFicha} className="text-left font-semibold! text-[12px]! hover:text-blue-700 hover:underline">{fullName(contratista)}</button> : fullName(contratista)}
+          {semaforo}
+        </p>
+        <p className="mt-0.5 whitespace-pre-wrap text-xs text-slate-700">{o.texto}</p>
+        {notas.map((nota) => <p key={nota} className="text-[11px] text-slate-600">{nota}</p>)}
+        <p className="text-[11px] text-slate-500">{fmtMomento(o.fecha)}{o.autor ? ` · ${o.autor}` : ''}</p>
+      </div>
+      {editable && !abierto && <button type="button" onClick={() => setAbierto(true)} className={BOTON_SUAVE}><CheckCircle2 className="h-3.5 w-3.5" /> Registrar subsanación</button>}
+      {editable && abierto && <TextoForm etiqueta={`Subsanación de ${fullName(contratista)}`} ayuda="¿Qué se corrigió?" boton="Marcar como subsanada" maximo={2000} onSave={onSave} onCancel={() => setAbierto(false)} />}
     </div>
   );
 };
@@ -514,11 +624,19 @@ const FichaArl: React.FC<{
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [afiliaciones, setAfiliaciones] = useState<AfiliacionArl[] | null>(null);
+  const [observaciones, setObservaciones] = useState<ObservacionContrato[] | null>(null);
+  const [errorObservaciones, setErrorObservaciones] = useState('');
 
   useEffect(() => {
     contratacionRequest<AfiliacionArl[]>('GET', { kind: 'arlAfiliacion', contratistaId: contratista.id })
       .then(setAfiliaciones)
       .catch(() => setAfiliaciones([]));
+  }, [contratista.id]);
+
+  useEffect(() => {
+    contratacionRequest<ObservacionContrato[]>('GET', { kind: 'contratistaObservacion', contratistaId: contratista.id })
+      .then((lista) => setObservaciones(lista.filter(esObservacionArl)))
+      .catch((err) => setErrorObservaciones(errorDe(err, 'No fue posible cargar las observaciones.')));
   }, [contratista.id]);
 
   const original = inicial();
@@ -580,6 +698,22 @@ const FichaArl: React.FC<{
               </div>
             ))}
           </form>
+
+          <div className="space-y-2">
+            <h4 className="text-xs font-bold text-slate-800">Observaciones de la ARL</h4>
+            {errorObservaciones && <p className="text-[11px] text-rose-700" role="alert">{errorObservaciones}</p>}
+            {observaciones === null && !errorObservaciones && <p className="text-[11px] text-slate-500">Cargando…</p>}
+            {observaciones?.length === 0 && <p className="text-[11px] text-slate-500">No tiene observaciones de la ARL.</p>}
+            {observaciones?.map((o) => (
+              <div key={o.id} className={`rounded-lg border p-2.5 text-[11px] text-slate-600 ${o.subsanadaEn ? 'border-slate-100' : 'border-rose-200 bg-rose-50/50'}`}>
+                <p className="flex flex-wrap items-center gap-2 font-semibold text-slate-800">{o.subsanadaEn ? 'Subsanada' : 'Por subsanar'}{!o.subsanadaEn && <SemaforoTramite tramite={tramiteObservacion(o, todayIso())} />}</p>
+                <p className="whitespace-pre-wrap text-xs text-slate-700">{o.texto}</p>
+                {o.documentos.filter((doc) => doc.nota || doc.subsanacion).map((doc) => <p key={doc.key}>{doc.label}{doc.nota ? `: ${doc.nota}` : ''}{doc.subsanacion ? ` — ${doc.subsanacion}` : ''}</p>)}
+                <p className="text-slate-500">{fmtMomento(o.fecha)}{o.autor ? ` · ${o.autor}` : ''}</p>
+                {o.subsanadaEn && <p className="text-emerald-800">{o.subsanacionTexto || 'Subsanada por documento'} · {fmtMomento(o.subsanadaEn)}{o.subsanacionAutor ? ` · ${o.subsanacionAutor}` : ''}</p>}
+              </div>
+            ))}
+          </div>
 
           <div className="space-y-2">
             <h4 className="text-xs font-bold text-slate-800">Afiliaciones a la ARL</h4>

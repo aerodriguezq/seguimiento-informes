@@ -55,6 +55,17 @@ export const CAMPOS_DATOS_ARL = Object.keys(DATOS_ARL_VACIOS) as (keyof DatosArl
 export const PREFIJO_NOVEDAD_ARL = 'Novedad ARL (plantilla de afiliación):';
 export const SUBSANACION_NOVEDAD_ARL = 'Datos completos para la plantilla de afiliación a la ARL.';
 
+// Lo que Positiva devuelve se escribe a mano en la sección ARL y también
+// queda como observación de la persona, con este comienzo.
+export const PREFIJO_DEVOLUCION_ARL = 'Devuelta por Positiva (ARL):';
+export const DOCUMENTO_ARL = { key: 'certArl', label: 'Certificado de afiliación a ARL' } as const;
+
+// Una observación es de la ARL si la dejó la plantilla, si es una devolución
+// de Positiva o si señala el certificado de ARL.
+export function esObservacionArl(o: { texto: string; documentos: { key?: string }[] }): boolean {
+  return o.texto.startsWith(PREFIJO_NOVEDAD_ARL) || o.texto.startsWith(PREFIJO_DEVOLUCION_ARL) || o.documentos.some((doc) => doc?.key === DOCUMENTO_ARL.key);
+}
+
 export function textoNovedadArl(faltantes: string[]): string {
   return `${PREFIJO_NOVEDAD_ARL} falta ${faltantes.join(', ')}.`;
 }
